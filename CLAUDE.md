@@ -20,7 +20,7 @@ python3 update.py --demo               # offline fake data
 python3 -m unittest discover -s tests -t .
 ```
 
-Local Python is Apple's 3.9 (LibreSSL), so `_get_text` falls back to system `curl` for TLS 1.3 hosts. Keep code 3.9-compatible. Only dependency: `requests`.
+Local Python is Apple's 3.9 (LibreSSL, no TLS 1.3). Keep code 3.9-compatible. Only dependency: `requests`.
 
 Each run prints `ok`/`FAIL` per source. A failed source is skipped and noted in the page footer; the build still publishes.
 
@@ -32,6 +32,6 @@ Each run prints `ok`/`FAIL` per source. A failed source is skipped and noted in 
 
 ## Known state (as of 2026-12-02)
 
-- KeepTradeCut adapter is broken: the dynasty page no longer embeds players (`ktc-players` / `playersArray`); it loads them client-side from `/dynasty-rankings/player-pool?v=<playersVersion>`. The fix is pending the user's OK to use that endpoint.
+- KeepTradeCut was removed as a source (Dec 2026): its page stopped embedding player data and its player-pool endpoint returns 403 to scripts. Don't re-add it by mimicking a browser.
 - Not an installable web app yet (no manifest or service worker).
 - Yahoo leagues were added then removed (3d3b9ec); the Claude-API trade assistant was replaced by an in-page one (8422c65). Don't reintroduce either without asking.

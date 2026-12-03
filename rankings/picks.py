@@ -1,8 +1,7 @@
 """Dynasty trade values: players and future draft picks on one scale.
 
-Football blends FantasyCalc and KeepTradeCut, which both price players and picks. Each
-market is scaled so its top player is 10,000, then the two are averaged and curved so
-that two mid assets don't add up to a star. Neither market covers basketball, so its
+Football uses FantasyCalc, which prices players and picks. Values are scaled so the top
+player is 10,000, then curved so that two mid assets don't add up to a star. Neither market covers basketball, so its
 values are this site's own estimate from the dynasty rankings (see `estimate`).
 """
 from __future__ import annotations
@@ -11,7 +10,7 @@ import math
 import re
 
 from .players import player_key
-from .sources import fantasycalc_raw, ktc_players
+from .sources import fantasycalc_raw
 
 TOP = 10000
 CURVE = 1.5        # higher = stars are worth more next to several mid assets
@@ -59,35 +58,18 @@ def football(keys: dict) -> dict:
         elif p.get("sleeperId"):
             players.setdefault(str(p["sleeperId"]), []).append(scaled)
 
-    ktc = ktc_players()
-    top = max((float((p.get("oneQBValues") or {}).get("value") or 0) for p in ktc), default=0) or 1
-    ktc_picks: dict = {}
-    for p in ktc:
-        value = (p.get("oneQBValues") or {}).get("value")
-        if value is None or not p.get("playerName"):
-            continue
-        scaled = TOP * float(value) / top
-        parsed = parse_pick(p["playerName"]) if p.get("position") == "RDP" else None
-        if parsed:
-            _add_pick(ktc_picks, parsed[0], parsed[1], parsed[2], scaled)
-        else:
-            sid = keys.get(player_key(p["playerName"], p.get("position") or ""))
-            if sid:
-                players.setdefault(sid, []).append(scaled)
-
-    for source in (fc_picks, ktc_picks):
-        for year, rounds in source.items():
-            for rnd, tiers in rounds.items():
-                for tier in TIERS:
-                    value = tiers.get(tier, tiers.get(None))
-                    if value is not None:
-                        picks.setdefault(year, {}).setdefault(rnd, {}).setdefault(tier, []).append(value)
+    for year, rounds in fc_picks.items():
+        for rnd, tiers in rounds.items():
+            for tier in TIERS:
+                value = tiers.get(tier, tiers.get(None))
+                if value is not None:
+                    picks.setdefault(year, {}).setdefault(rnd, {}).setdefault(tier, []).append(value)
 
     return {
         "players": {sid: trade_value(sum(v) / len(v)) for sid, v in players.items()},
         "picks": {y: {r: {t: trade_value(sum(v) / len(v)) for t, v in tiers.items()} for r, tiers in rounds.items()}
                   for y, rounds in sorted(picks.items())},
-        "source": "FantasyCalc and KeepTradeCut",
+        "source": "FantasyCalc",
         "estimated": False,
     }
 

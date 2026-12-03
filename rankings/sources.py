@@ -19,7 +19,6 @@ from __future__ import annotations
 import functools
 import json
 import re
-import subprocess
 import time
 from pathlib import Path
 
@@ -52,19 +51,6 @@ def _get(url: str, **kwargs) -> requests.Response:
     resp = requests.get(url, headers=headers, timeout=TIMEOUT, **kwargs)
     resp.raise_for_status()
     return resp
-
-
-def _get_text(url: str) -> str:
-    # Some hosts (KeepTradeCut) require TLS 1.3, which the LibreSSL bundled
-    # with Apple's Python can't negotiate; fall back to the system curl.
-    try:
-        return _get(url).text
-    except requests.exceptions.SSLError:
-        out = subprocess.run(
-            ["curl", "-sSfL", "--max-time", str(TIMEOUT), "-A", USER_AGENT, url],
-            capture_output=True, text=True, check=True,
-        )
-        return out.stdout
 
 
 def _json_after(text: str, marker: str, opener: str) -> object:
@@ -177,33 +163,6 @@ def fantasycalc(dynasty: bool) -> list[dict]:
 
 
 # --------------------------------------------------------------------------
-# KeepTradeCut: dynasty values (1QB)
-# --------------------------------------------------------------------------
-
-@functools.lru_cache(maxsize=None)
-def ktc_players() -> tuple:
-    """KeepTradeCut's full list, draft picks included (cached: the board and trade values share it)."""
-    html = _get_text("https://keeptradecut.com/dynasty-rankings")
-    # Player data now lives in <script type="application/json" id="ktc-players">;
-    # older pages assigned it inline to `var playersArray`.
-    m = re.search(r'<script[^>]*id="ktc-players"[^>]*>(.*?)</script>', html, re.S)
-    return tuple(json.loads(m.group(1)) if m else _json_after(html, "var playersArray", "["))
-
-
-def keeptradecut() -> list[dict]:
-    rows = []
-    for p in ktc_players():
-        pos = p.get("position")
-        value = (p.get("oneQBValues") or {}).get("value")
-        if pos not in POSITIONS or value is None or not p.get("playerName"):
-            continue
-        rows.append(
-            {"name": p["playerName"], "pos": pos, "team": p.get("team") or "", "score": float(value)}
-        )
-    return rows
-
-
-# --------------------------------------------------------------------------
 # ESPN: share of ESPN leagues each player is rostered / started in
 # --------------------------------------------------------------------------
 
@@ -283,7 +242,6 @@ def source_registry(season: int, week: int) -> dict:
         },
         "dynasty": {
             "FantasyCalc": lambda: fantasycalc(True),
-            "KeepTradeCut": keeptradecut,
             "FantasyPros": lambda: fantasypros("dynasty"),
         },
     }

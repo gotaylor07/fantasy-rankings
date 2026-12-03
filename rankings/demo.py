@@ -15,7 +15,7 @@ KD_POOL = {"K": 16, "DEF": 12}
 DEMO_SOURCES = {
     "week": ["FantasyPros"],
     "ros": ["FantasyPros", "FantasyCalc"],
-    "dynasty": ["FantasyCalc", "KeepTradeCut", "FantasyPros"],
+    "dynasty": ["FantasyCalc", "FantasyPros"],
 }
 
 RANK_BASED = {"FantasyPros"}
