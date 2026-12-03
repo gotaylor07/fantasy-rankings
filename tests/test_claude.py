@@ -98,5 +98,25 @@ class InjuryTests(unittest.TestCase):
         self.assertGreater(P["a"]["qbs"], P["b"]["qbs"])
 
 
+class TuningTests(unittest.TestCase):
+    def test_runs_once_per_new_week(self):
+        from rankings.claude import tuning
+        self.assertTrue(tuning.due({"tuned_through": "2026-11"}, 2026, 13))
+        self.assertFalse(tuning.due({"tuned_through": "2026-12"}, 2026, 13))
+
+    def test_change_needs_average_gain_and_most_seasons(self):
+        from rankings.claude import tuning
+        gain, wins, n = tuning._compare([0.30, 0.30, 0.30, 0.30], [0.36, 0.29, 0.29, 0.29])   # one lucky season
+        self.assertFalse(gain >= tuning.MIN_GAIN and wins >= tuning.MIN_WINS)
+        gain, wins, n = tuning._compare([0.30, 0.30, 0.30, 0.30], [0.31, 0.31, 0.31, 0.30])   # small but steady
+        self.assertTrue(gain >= tuning.MIN_GAIN and wins >= tuning.MIN_WINS)
+
+    def test_settings_choose_features(self):
+        from rankings.claude import features
+        off = features.feature_names("WR", {"opponent": "none", "home": False})
+        self.assertNotIn("home", off)
+        self.assertNotIn("opp_def", off)
+
+
 if __name__ == "__main__":
     unittest.main()

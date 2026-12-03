@@ -8,18 +8,19 @@ score of which one was more accurate each week.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import defaultdict
 from datetime import date
 
 from . import db as DB
 from . import dynasty as DY
+from . import tuning
 from .features import C, SKILL, Index, feature_names, vector
 from .model import Ridge, spearman
 
 POSITIONS = SKILL + ("K", "DEF")
 LIMITS = {"QB": 36, "RB": 72, "WR": 96, "TE": 36, "K": 32, "DEF": 32}
-ALPHA = 20.0
 LAST_FANTASY_WEEK = 17
 PLAYOFF_WEEKS = (15, 16, 17)   # most leagues' fantasy playoffs, shown as their own column
 SCORE_TOP = {"QB": 12, "RB": 24, "WR": 36, "TE": 12, "K": 12, "DEF": 12}   # accuracy is judged on each board's top N
@@ -58,15 +59,15 @@ def implied_totals(slate: dict, games: dict, week: int) -> dict:
     return out
 
 
-def _fit_week_models(index, seasons):
+def _fit_week_models(index, seasons, cfgs):
     rows = index.training_rows(POSITIONS, seasons)
     models, spread = {}, {}
     for pos in POSITIONS:
         tr = [r for r in rows if r[0] == pos]
-        m = Ridge(ALPHA).fit([vector(r[4], pos) for r in tr], [r[5] for r in tr])
+        m = Ridge(cfgs[pos]["alpha"]).fit([vector(r[4], pos, cfgs[pos]) for r in tr], [r[5] for r in tr])
         models[pos] = m
         # How far actual scores land from the projection (25th and 75th percentile, as a share of it).
-        ratios = sorted(r[5] / p for r in tr for p in [m.predict(vector(r[4], pos))] if p >= 5)
+        ratios = sorted(r[5] / p for r in tr for p in [m.predict(vector(r[4], pos, cfgs[pos]))] if p >= 5)
         spread[pos] = (ratios[len(ratios) // 4], ratios[3 * len(ratios) // 4]) if ratios else (0.6, 1.4)
     return models, spread
 
@@ -303,9 +304,18 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             sched[s_] = DB.schedule(s_)
         except Exception as exc:   # without it, games just count as neither home nor away
             print(f"  FAIL claude   schedule {s_}: {type(exc).__name__}: {exc}")
-    index = Index(data, birth, sched)
+    # Weekly self-tuning (tuning.py): once a new week of games is in, re-test the settings against history.
+    settings = tuning.load()
+    if tuning.due(settings, season, week) and os.environ.get("CLAUDE_TUNE", "1") != "0":
+        settings = tuning.tune(data, birth, sched, season, week, settings)
+        tuning.save(settings)
+        last = settings["log"][-1]
+        print(f"  ok   claude   tuning        {len(last['changes'])} change(s) after testing {last['tested'][0]}-{last['tested'][-1]}"
+              + "".join(f"; {c['what']}" for c in last["changes"]))
+    cfgs = settings["positions"]
+    index = Index(data, birth, sched, decay=settings["decay"], exit_weight={p: c["exit"] for p, c in cfgs.items()})
     train_seasons = set(range(DB.FIRST_SEASON + 1, season + 1))
-    models, spread = _fit_week_models(index, train_seasons)
+    models, spread = _fit_week_models(index, train_seasons, cfgs)
     avail_models, lines = _fit_availability(index, season)
     implied = implied_totals(slate, games, week)
 
@@ -333,7 +343,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             f = index.features(sid, pos, season, int(w), team, opp, day, team_pts_override=imp, qb_now=qbs.quality(qb))
             if f is None:
                 break
-            proj = max(0.0, models[pos].predict(vector(f, pos))) * _qb_adjust(pos, f, qbs.quality(qb))
+            proj = max(0.0, models[pos].predict(vector(f, pos, cfgs[pos]))) * _qb_adjust(pos, f, qbs.quality(qb))
             chance = 0.0 if _out_for_season(p, index, sid, season, week) else _play_chance(p, int(w), week, ret_week, base)
             if pos == "QB":
                 if int(w) == week and p.get("qbs") is not None:
@@ -398,7 +408,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         out[kind] = board
 
     accuracy = track_accuracy(season, week, out["week"], types, data)
-    holdout = backtest(index, season, week)
+    holdout = backtest(index, season, week, cfgs)
     return {
         "week": {"tab": f"Week {week}", "rankings": out["week"],
                  "description": f"Projected full-PPR points for Week {week}, from each player's recent usage and production, "
@@ -415,16 +425,18 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "Players who haven't played an NFL game yet aren't ranked."},
         "accuracy": accuracy,
         "backtest": holdout,
+        "tuning": {"positions": cfgs, "decay": settings["decay"], "scores": settings.get("scores", {}),
+                   "through": settings.get("tuned_through"), "log": settings.get("log", [])[-12:]},
         "model": {"seasons": [min(data), season], "games": sum(len(v) for v in data.values()),
-                  "weights": {pos: models[pos].weights(feature_names(pos)) for pos in POSITIONS}},
+                  "weights": {pos: models[pos].weights(feature_names(pos, cfgs[pos])) for pos in POSITIONS}},
     }
 
 
-def backtest(index, season, week):
+def backtest(index, season, week, cfgs):
     """This season so far, scored by models trained only on earlier seasons: model vs a plain recent average."""
     if week <= 2:
         return None
-    models, _ = _fit_week_models(index, set(range(DB.FIRST_SEASON + 1, season)))
+    models, _ = _fit_week_models(index, set(range(DB.FIRST_SEASON + 1, season)), cfgs)
     rows = [r for r in index.training_rows(POSITIONS, {season})]
     out = {}
     for pos in POSITIONS:
@@ -434,7 +446,7 @@ def backtest(index, season, week):
                 by[r[2]].append(r)
         cm, cb = [], []
         for w, g in by.items():
-            pr = [models[pos].predict(vector(r[4], pos)) for r in g]
+            pr = [models[pos].predict(vector(r[4], pos, cfgs[pos])) for r in g]
             common = sorted(range(len(g)), key=lambda i: -(g[i][4]["pts"] + pr[i]))[:LIMITS[pos] // 2]
             a = spearman([pr[i] for i in common], [g[i][5] for i in common])
             b = spearman([g[i][4]["pts"] for i in common], [g[i][5] for i in common])
@@ -447,17 +459,22 @@ def backtest(index, season, week):
 
 
 def track_accuracy(season, week, claude_week: dict, types: dict, data: dict) -> dict:
-    """Save this week's Claude and consensus boards; score every saved week that has been played."""
+    """Save this week's Claude board (with its projections) and the consensus board before the games; score every
+    saved week that has been played: how well each board's order matched the points scored, how many of its top
+    picks really finished in the top tier, and how far off Claude's point projections were."""
     BOARDS_DIR.mkdir(parents=True, exist_ok=True)
     cons = (types.get("week") or {}).get("rankings") or {}
     saved = {"claude": {pos: [r["sid"] for r in rs] for pos, rs in claude_week.items()},
-             "consensus": {pos: [r["sid"] for r in rs if r.get("sid")] for pos, rs in cons.items()}}
+             "consensus": {pos: [r["sid"] for r in rs if r.get("sid")] for pos, rs in cons.items()},
+             "proj": {r["sid"]: r["proj"] for rs in claude_week.values() for r in rs}}
     path = BOARDS_DIR / f"{season}-{week:02d}.json"
     if saved["consensus"] or not path.exists():
         path.write_text(json.dumps(saved))
     actual = defaultdict(dict)
+    pos_of = {}
     for r in data.get(season, []):
         actual[r[C["week"]]][r[C["pid"]]] = r[C["pts"]]
+        pos_of[r[C["pid"]]] = r[C["pos"]]
     weeks = []
     for f in sorted(BOARDS_DIR.glob(f"{season}-*.json")):
         w = int(f.stem.split("-")[1])
@@ -468,11 +485,19 @@ def track_accuracy(season, week, claude_week: dict, types: dict, data: dict) -> 
         for who in ("claude", "consensus"):
             row[who] = {}
             for pos, sids in (b.get(who) or {}).items():
-                top = sids[:SCORE_TOP.get(pos, 12)]
+                n = SCORE_TOP.get(pos, 12)
+                top = sids[:n]
                 if len(top) < 3:
                     continue
                 pts = [actual[w].get(s, 0.0) for s in top]
                 corr = spearman([-i for i in range(len(top))], pts)
-                row[who][pos] = {"corr": round(corr, 3) if corr is not None else None, "pts": round(sum(pts), 1)}
+                best = set(sorted((s for s in actual[w] if pos_of.get(s) == pos), key=lambda s: -actual[w][s])[:n])
+                row[who][pos] = {"corr": round(corr, 3) if corr is not None else None, "pts": round(sum(pts), 1),
+                                 "hits": sum(1 for s in top if s in best), "n": n}
+                if who == "claude" and b.get("proj"):
+                    errs = [b["proj"][s] - actual[w][s] for s in sids[:2 * n] if s in b["proj"] and s in actual[w]]
+                    if errs:
+                        row[who][pos]["miss"] = round(sum(abs(e) for e in errs) / len(errs), 1)
+                        row[who][pos]["bias"] = round(sum(errs) / len(errs), 1)
         weeks.append(row)
     return {"weeks": weeks, "top": SCORE_TOP}

@@ -1865,11 +1865,42 @@ function renderClaudeAccuracy(body) {
     const rows = [];
     weeks.slice().reverse().forEach(w => ALL_POS.forEach(p => { if (w.claude[p] && w.consensus[p]) rows.push({w: w.week, p, a: w.claude[p], b: w.consensus[p]}); }));
     const better = (x, y) => (x == null ? -9 : x) > (y == null ? -9 : y);
-    c.appendChild(clTable([['Week', ''], ['Position', 'l'], ['Claude', ''], ['Consensus', ''], ['Claude top pts', ''], ['Consensus top pts', '']], rows, r => [
+    const hits = x => x.hits != null ? `${x.hits}/${x.n}` : '–';
+    c.appendChild(el('p', 'note', 'Hits: how many of each board\'s top players at the position really finished in the top that many. Claude miss: how far its point projections were off on average (bias: + means it projected too high).'));
+    c.appendChild(clTable([['Week', '', 'Wk'], ['Position', 'l', 'Pos'], ['Claude', ''], ['Consensus', '', 'Cons.'], ['Claude hits', '', 'C hits'], ['Consensus hits', '', 'Cons. hits'], ['Claude miss (bias)', '', 'Miss']], rows, r => [
       td(r.w), td(posLabel(r.p), 'l'), td(fmt(r.a.corr), better(r.a.corr, r.b.corr) ? 'cl-win good' : ''), td(fmt(r.b.corr), better(r.b.corr, r.a.corr) ? 'cl-win' : ''),
-      td(r.a.pts.toFixed(1), 'muted'), td(r.b.pts.toFixed(1), 'muted'),
+      td(hits(r.a), (r.a.hits || 0) > (r.b.hits || 0) ? 'cl-win good' : 'muted'), td(hits(r.b), (r.b.hits || 0) > (r.a.hits || 0) ? 'cl-win' : 'muted'),
+      td(r.a.miss != null ? `${r.a.miss.toFixed(1)} (${r.a.bias > 0 ? '+' : ''}${r.a.bias.toFixed(1)})` : '–', 'muted'),
     ]));
   }
+  body.appendChild(c);
+  renderClaudeLearning(body);
+}
+
+/** What the weekly self-tuning has settled on and changed (rankings/claude/tuning.py). */
+function renderClaudeLearning(body) {
+  const T = CL.tuning;
+  if (!T) return;
+  const c = el('div', 'card');
+  c.appendChild(el('h3', '', 'How it learns'));
+  c.appendChild(el('p', 'note', 'Every day the model retrains on every game played so far. Once a week it also re-tests its own settings by predicting the last four seasons, each with a model trained only on the seasons before. A setting changes only if it is better on average and in at least 3 of those 4 seasons, and at most one per position per week, so one odd game (a rain game, an injury exit) can never change anything by itself.'));
+  const OPP = {none: ['Not used', 'None'], overall: ['Overall points allowed', 'Overall'], position: ['Points allowed to the position', 'Position'], both: ['Overall + position', 'Both']};
+  const two = (full, short, cls) => { const t = td('', cls); t.append(el('span', 'm-hide', full), el('span', 'm-only-i', short)); return t; };
+  const rows = ALL_POS.filter(p => T.positions[p]).map(p => ({p, ...T.positions[p], sc: (T.scores || {})[p] || {}}));
+  const seasons = [...new Set(rows.flatMap(r => Object.keys(r.sc)))].sort();
+  c.appendChild(clTable([['Position', 'l', 'Pos'], ['Opponent', 'l', 'Opp.'], ['Home/away', '', 'Home'], ['Games left early', '', 'Exits'], ['Shrink', 'm-hide'], ...seasons.map(s => [s, '', "'" + s.slice(2)])], rows, r => [
+    td(posLabel(r.p), 'l'), two(...(OPP[r.opponent] || [r.opponent, r.opponent]), 'l muted'), two(r.home ? 'Used' : 'Ignored', r.home ? 'Yes' : 'No', 'muted'),
+    two(r.exit === 1 ? 'Counted' : 'Ignored', r.exit === 1 ? 'Count' : 'Skip', 'muted'),
+    td(String(r.alpha), 'muted m-hide'), ...seasons.map(s => td(r.sc[s] != null ? r.sc[s].toFixed(2).replace(/^0/, '') : '–')),
+  ]));
+  c.appendChild(el('p', 'note', `Season columns: weekly rank accuracy in that season with these settings. Recent games vs whole season: ${T.decay >= 0.94 ? 'leans on the whole season' : T.decay >= 0.88 ? 'balanced' : 'leans on recent games'} (${T.decay}).${T.through ? ` Last tuned through ${T.through.replace('-', ' Week ')}.` : ''}`));
+  const changes = (T.log || []).slice().reverse().flatMap(e => e.changes.map(ch => ({...ch, date: e.date, through: e.through})));
+  c.appendChild(el('h3', '', 'Changes it has made'));
+  if (!changes.length) c.appendChild(el('p', 'note', 'No changes yet: nothing has beaten the current settings by enough.'));
+  else c.appendChild(clTable([['Date', 'm-hide'], ['Change', 'l'], ['Accuracy gain', '', 'Gain'], ['Seasons better', '', 'Won']], changes, ch => {
+    const what = td('', 'l wrap'); what.append(el('span', '', ch.what), el('div', 'cl-sub m-only', ch.date));
+    return [td(ch.date, 'muted m-hide'), what, td(`+${ch.gain.toFixed(3)}`, 'good'), td(ch.wins, 'muted')];
+  }));
   body.appendChild(c);
 }
 

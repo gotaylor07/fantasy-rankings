@@ -13,7 +13,8 @@ from .db import COLS
 
 C = {c: i for i, c in enumerate(COLS)}
 SKILL = ("QB", "RB", "WR", "TE")
-DECAY = 0.94         # weight of each older game relative to the next newer one (0.8-0.94 tested the same; this leans on the season)
+DECAY = 0.94         # default weight of each older game relative to the next newer one (tuning.py adjusts it)
+TEAM_DECAY = 0.8     # the same, for team and defense averages
 PRIOR_SEASON = 0.6   # extra weight cut for games from earlier seasons
 WINDOW = 16          # games looked back over
 TEAM_WINDOW = 8
@@ -21,20 +22,30 @@ TEAM_WINDOW = 8
 # Model inputs, in order. Shares are of the player's team's total in the same games.
 FEATURES = [
     "pts", "prev_ppg", "snap", "tgt", "tgt_sh", "rush", "rush_sh", "air_sh", "rz", "pass_att", "yds", "tds",
-    "team_pts", "pts_x_team", "games", "age", "pts3", "snap3", "touch3", "home", "pts_x_home",
+    "team_pts", "pts_x_team", "games", "age", "pts3", "snap3", "touch3",
 ]
-# How the opponent is measured, per position: whichever measure predicted best on seasons the model never saw
-# (2024-25, trained on 2013-23). For QB/RB/WR/TE, points allowed to the position was no better than nothing;
-# the defense's overall points allowed over 16 games was steadier and at least as good.
-OPPONENT = {
-    "QB": ["opp_def", "pts_x_oppdef"], "RB": ["opp_def", "pts_x_oppdef"],
-    "WR": ["opp_def", "pts_x_oppdef"], "TE": ["opp_def", "pts_x_oppdef"],
-    "K": ["opp_ratio", "pts_x_opp", "opp_def", "pts_x_oppdef"], "DEF": ["opp_ratio", "pts_x_opp"],
+HOME = ["home", "pts_x_home"]
+# Ways to measure the opponent. Which one each position uses is a tuned setting (tuning.py).
+OPPONENT_OPTIONS = {
+    "none": [], "overall": ["opp_def", "pts_x_oppdef"], "position": ["opp_ratio", "pts_x_opp"],
+    "both": ["opp_ratio", "pts_x_opp", "opp_def", "pts_x_oppdef"],
+}
+# Starting settings per position, from the 2023-2026 backtests; tuning.py moves them when history says to.
+#   alpha: how strongly projections are pulled toward typical outcomes; opponent: see above; home: use home/away;
+#   exit: weight of a game he left early (snap share under half his usual), 1 = like any game, 0 = ignored.
+DEFAULT_POSITION = {
+    "QB": {"alpha": 20.0, "opponent": "overall", "home": True, "exit": 1.0},
+    "RB": {"alpha": 20.0, "opponent": "overall", "home": True, "exit": 1.0},
+    "WR": {"alpha": 20.0, "opponent": "overall", "home": True, "exit": 1.0},
+    "TE": {"alpha": 20.0, "opponent": "overall", "home": True, "exit": 1.0},
+    "K": {"alpha": 20.0, "opponent": "both", "home": True, "exit": 1.0},
+    "DEF": {"alpha": 20.0, "opponent": "position", "home": True, "exit": 1.0},
 }
 
 
-def feature_names(pos: str) -> list:
-    return FEATURES + OPPONENT[pos]
+def feature_names(pos: str, cfg: dict | None = None) -> list:
+    cfg = cfg or DEFAULT_POSITION[pos]
+    return FEATURES + (HOME if cfg.get("home", True) else []) + OPPONENT_OPTIONS[cfg.get("opponent", "overall")]
 # Also computed for every game but applied separately (build.QB_EFFECT), because QB changes are too rare for
 # the regression to weigh them properly: qb_hist (QB quality he's had), qb_now (the QB he'll have), qb_change.
 QB_WINDOW = 32        # a QB's quality is judged on his last 32 games...
@@ -49,8 +60,11 @@ def _f(row, col):
 class Index:
     """Per-player game lists and per-team context, for every season in the database."""
 
-    def __init__(self, db: dict, birth: dict, schedule: dict | None = None):
+    def __init__(self, db: dict, birth: dict, schedule: dict | None = None, decay: float = DECAY,
+                 exit_weight: dict | None = None):
         self.birth = birth
+        self.decay = decay                             # weight of each older game (tuned)
+        self.exit_weight = exit_weight or {}           # pos -> weight of games he left early (tuned)
         self.schedule = schedule or {}                 # season -> {(week, team): True if home}
         self.games = defaultdict(list)                 # pid -> [(season, week, row)] in order
         team_tot = defaultdict(lambda: defaultdict(float))   # (s, w, team) -> totals
@@ -145,7 +159,7 @@ class Index:
             v = value(gs_, gw)
             if v is None:
                 continue
-            wt = DECAY ** k * (PRIOR_SEASON if gs_ != s else 1)
+            wt = TEAM_DECAY ** k * (PRIOR_SEASON if gs_ != s else 1)
             num += wt * v
             den += wt
         return num / den if den else None
@@ -198,8 +212,13 @@ class Index:
         acc = defaultdict(float)
         den = 0.0
         qb_num = qb_den = 0.0
+        shares = [_f(r, "off_snp") / _f(r, "tm_off_snp") for _, _, r in hist if _f(r, "tm_off_snp")]
+        usual = sorted(shares)[len(shares) // 2] if shares else 0.0
+        exit_wt = self.exit_weight.get(pos, 1.0)
         for k, (gs, gw, r) in enumerate(reversed(hist)):
-            wt = DECAY ** k * (PRIOR_SEASON if gs != s else 1)
+            wt = self.decay ** k * (PRIOR_SEASON if gs != s else 1)
+            if exit_wt != 1.0 and usual >= 0.5 and _f(r, "tm_off_snp") and _f(r, "off_snp") / _f(r, "tm_off_snp") < usual / 2:
+                wt *= exit_wt
             den += wt
             tt = self.team_tot.get((gs, gw, r[C["team"]]), {})
             acc["pts"] += wt * r[C["pts"]]
@@ -278,5 +297,5 @@ def _day(row, season):
         return date(season, 10, 15)
 
 
-def vector(f: dict, pos: str) -> list:
-    return [f[k] for k in feature_names(pos)]
+def vector(f: dict, pos: str, cfg: dict | None = None) -> list:
+    return [f[k] for k in feature_names(pos, cfg)]
