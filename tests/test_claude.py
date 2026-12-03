@@ -1,0 +1,47 @@
+import unittest
+
+from rankings.claude import build, db
+from rankings.claude.model import Ridge, spearman
+
+
+class ScoringTests(unittest.TestCase):
+    def test_full_ppr_from_raw_numbers(self):
+        st = {"rec": 6, "rec_yd": 85, "rec_td": 1, "rush_yd": 10, "fum_lost": 1}
+        self.assertAlmostEqual(db.ppr_points(st, "WR"), 6 + 8.5 + 6 + 1 - 2)
+        self.assertAlmostEqual(db.ppr_points({"pass_yd": 250, "pass_td": 2, "pass_int": 1}, "QB"), 10 + 8 - 2)
+
+    def test_kicker_and_defense(self):
+        self.assertEqual(db.ppr_points({"fgm": 2, "fga": 3, "fgm_50p": 1, "xpm": 3, "xpa": 3}, "K"), 6 + 2 + 3 - 1)
+        self.assertEqual(db.ppr_points({"pts_allow": 0, "sack": 3, "int": 1}, "DEF"), 10 + 3 + 2)
+
+
+class ModelTests(unittest.TestCase):
+    def test_ridge_recovers_a_linear_rule(self):
+        xs = [[i, (i * 7) % 5] for i in range(40)]
+        ys = [2 * a - 3 * b + 1 for a, b in xs]
+        m = Ridge(0.0001).fit(xs, ys)
+        self.assertAlmostEqual(m.predict([10, 2]), 15, places=2)
+
+    def test_spearman(self):
+        self.assertAlmostEqual(spearman([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
+        self.assertAlmostEqual(spearman([1, 2, 3, 4], [4, 3, 2, 1]), -1.0)
+
+
+class BuildTests(unittest.TestCase):
+    def test_implied_totals_from_spread_and_total(self):
+        games = {"KC": {"13": ["DEN", "2026-12-06"]}}
+        out = build.implied_totals({"odds": {"1": {"details": "KC -3.5", "ou": 44.5}}}, games, 13)
+        self.assertEqual(out, {"KC": 24.0, "DEN": 20.5})
+
+    def test_play_chance(self):
+        q = {"i": "Questionable"}
+        self.assertEqual(build._play_chance(q, 13, 13, None, 0.9), 0.75)      # this week: the injury report
+        self.assertEqual(build._play_chance(q, 14, 13, None, 0.9), 0.9)       # later: availability history
+        ir = {"i": "IR"}
+        self.assertEqual(build._play_chance(ir, 15, 13, None, 0.9), 0.0)      # IR is at least four games
+        self.assertEqual(build._play_chance(ir, 17, 13, 16, 0.9), 0.9)        # back from his return week on
+        self.assertEqual(build._play_chance({"inj": {"play": 40}}, 13, 13, None, 0.9), 0.4)
+
+
+if __name__ == "__main__":
+    unittest.main()

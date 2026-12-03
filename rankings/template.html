@@ -129,6 +129,11 @@ td.wrap{white-space:normal;min-width:160px}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 .foot{color:var(--muted);font-size:12px;margin-top:14px}
 .good{color:var(--good)}
+.cl-why{font-size:12px;color:var(--muted);min-width:220px;white-space:normal}
+.cl-cons{white-space:nowrap}
+.cl-diff{font-size:11px;margin-left:4px}
+.cl-path{font-size:12px;color:var(--muted);white-space:nowrap}
+.cl-win{font-weight:700}
 .bad{color:var(--bad)}
 td.good b,td.bad b{color:inherit}
 .plink{border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:0;cursor:pointer;text-align:left}
@@ -537,6 +542,7 @@ td.cell-start .desc,td.cell-sit .desc{font-weight:400;font-size:11px}
     <button type="button" role="tab" id="nav-league" aria-controls="view-league">My league</button>
     <button type="button" role="tab" id="nav-market" aria-controls="view-market">Market</button>
     <button type="button" role="tab" id="nav-games" aria-controls="view-games">Games</button>
+    <button type="button" role="tab" id="nav-claude" aria-controls="view-claude" hidden><span class="nav-full">Claude rankings</span><span class="nav-short">Claude</span></button>
   </div>
 
   <section id="view-rankings" role="tabpanel" aria-labelledby="nav-rankings">
@@ -592,6 +598,17 @@ td.cell-start .desc,td.cell-sit .desc{font-weight:400;font-size:11px}
 
   <section id="view-games" role="tabpanel" aria-labelledby="nav-games" hidden>
     <div id="gamesBody"></div>
+  </section>
+
+  <section id="view-claude" role="tabpanel" aria-labelledby="nav-claude" hidden>
+    <div class="tabs" id="cl-types" role="group" aria-label="Ranking type"></div>
+    <div class="tabs" id="cl-positions" role="group" aria-label="Position"></div>
+    <div class="tools">
+      <span class="desc" id="cl-desc"></span>
+      <input type="search" id="cl-q" placeholder="Search players" aria-label="Search players">
+    </div>
+    <div id="cl-body"></div>
+    <p class="foot" id="cl-foot"></p>
   </section>
   <p class="foot" id="gen"></p>
 </div>
@@ -981,6 +998,12 @@ function renderPlayerHead(sid, p) {
   info.appendChild(facts);
   const ranks = boardRanks(sid);
   if (ranks.length) info.appendChild(el('p', 'desc', 'Rankings here: ' + ranks.join(' · ')));
+  // The site's own boards, when this page has them.
+  const clRanks = (typeof HAS_CLAUDE !== 'undefined' && HAS_CLAUDE) ? ['week', 'ros', 'dynasty'].map(k => {
+    const r = ((CL[k].rankings || {})[p.p] || []).find(x => x.sid === sid);
+    return r ? `${CL[k].tab}: ${posLabel(p.p)}${r.rank}` : null;
+  }).filter(Boolean) : [];
+  if (clRanks.length) info.appendChild(el('p', 'desc', 'Claude rankings: ' + clRanks.join(' · ')));
   head.appendChild(info);
   const close = el('button', 'close', '×');
   close.type = 'button'; close.setAttribute('aria-label', 'Close');
@@ -1661,8 +1684,8 @@ function setHash(changes) {
 }
 
 function show(v) {
-  view = ['slate', 'league', 'market', 'games'].includes(v) ? v : 'rankings';
-  ['rankings', 'slate', 'league', 'market', 'games'].forEach(k => {
+  view = ['slate', 'league', 'market', 'games', 'claude'].includes(v) && (v !== 'claude' || HAS_CLAUDE) ? v : 'rankings';
+  ['rankings', 'slate', 'league', 'market', 'games', 'claude'].forEach(k => {
     document.getElementById('nav-' + k).setAttribute('aria-selected', String(view === k));
     document.getElementById('view-' + k).hidden = view !== k;
   });
@@ -1670,6 +1693,7 @@ function show(v) {
   if (view === 'league') renderLeague();
   if (view === 'games') renderGames();
   if (view === 'market') renderMarket();
+  if (view === 'claude') renderClaude();
   if (view === 'slate') { renderSlate(); if (!slate.fetched || Date.now() - slate.fetched > 20000) refreshSlate(); }
 }
 document.getElementById('nav-rankings').addEventListener('click', () => show('rankings'));
@@ -1677,6 +1701,126 @@ document.getElementById('nav-league').addEventListener('click', () => show('leag
 document.getElementById('nav-games').addEventListener('click', () => show('games'));
 document.getElementById('nav-market').addEventListener('click', () => show('market'));
 document.getElementById('nav-slate').addEventListener('click', () => show('slate'));
+document.getElementById('nav-claude').addEventListener('click', () => show('claude'));
+
+// ---------------------------------------------------------------- Claude rankings tab
+//
+// The site's own boards (rankings/claude/), built from raw box scores, ages, injuries and betting lines,
+// with no other site's rankings in them. The consensus rank is shown alongside only for comparison.
+
+const CL = D.claude || {};
+const HAS_CLAUDE = !NBA && !!(CL.week && CL.week.rankings);
+document.getElementById('nav-claude').hidden = !HAS_CLAUDE;
+let clKind = 'week', clPos = 'QB', clQuery = '';
+
+function clConsensus(r) {
+  const c = td('', 'cl-cons');
+  if (!r.cons) { c.textContent = '–'; c.classList.add('muted'); return c; }
+  c.appendChild(document.createTextNode(String(r.cons)));
+  const d = r.cons - r.rank;   // positive: Claude ranks him higher than the consensus does
+  if (d) c.appendChild(el('span', 'cl-diff ' + (d > 0 ? 'good' : 'bad'), (d > 0 ? '▲' : '▼') + Math.abs(d)));
+  return c;
+}
+
+function clTable(cols, rows, cells) {
+  const wrap = el('div', 'tablewrap tall');
+  const t = el('table'); const head = el('thead'); const body = el('tbody');
+  const hr = el('tr'); cols.forEach(([h, c]) => hr.appendChild(el('th', c, h))); head.appendChild(hr);
+  if (!rows.length) {
+    const tr = el('tr'); const c = td('No players match.', 'empty'); c.colSpan = cols.length; tr.appendChild(c); body.appendChild(tr);
+  }
+  rows.forEach(r => { const tr = el('tr'); cells(r).forEach(c => tr.appendChild(c)); body.appendChild(tr); });
+  t.append(head, body); wrap.appendChild(t);
+  return wrap;
+}
+
+function clName(r, opp) {
+  const c = td('', 'l');
+  c.appendChild(nameTag({sid: r.sid, name: r.name, team: r.sid && P[r.sid] ? P[r.sid].t : r.team, pos: clPos}, {pos: false, opp}));
+  return c;
+}
+
+function renderClaude() {
+  const kinds = [['week', CL.week.tab], ['ros', CL.ros.tab], ['dynasty', CL.dynasty.tab], ['accuracy', 'Accuracy']];
+  tabs(document.getElementById('cl-types'), kinds, clKind, v => { clKind = v; renderClaude(); });
+  const body = document.getElementById('cl-body');
+  body.replaceChildren();
+  const posBar = document.getElementById('cl-positions');
+  const tools = document.querySelector('#view-claude .tools');
+  if (clKind === 'accuracy') {
+    posBar.replaceChildren(); tools.style.display = 'none';
+    document.getElementById('cl-foot').textContent = '';
+    renderClaudeAccuracy(body);
+    return;
+  }
+  tools.style.display = '';
+  const T = CL[clKind];
+  const shown = ALL_POS.filter(p => (T.rankings[p] || []).length);
+  if (!shown.includes(clPos)) clPos = shown[0];
+  tabs(posBar, shown.map(p => [p, posLabel(p)]), clPos, v => { clPos = v; renderClaude(); });
+  document.getElementById('cl-desc').textContent = T.description;
+  const rows = (T.rankings[clPos] || []).filter(r => r.name.toLowerCase().includes(clQuery));
+  if (clKind === 'week') {
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj', ''], ['Likely range', ''], ['Consensus', ''], ['Why', 'l']], rows, r => [
+      td(r.rank, 'rank'), clName(r, weekOpponents(r.sid && P[r.sid] ? P[r.sid].t : r.team)),
+      td(r.proj.toFixed(1), 'avg'), td(`${r.lo.toFixed(1)}–${r.hi.toFixed(1)}`, 'muted'), clConsensus(r),
+      td([r.play != null ? `${r.play}% to play` : null, ...(r.notes || [])].filter(Boolean).join(' · '), 'l cl-why'),
+    ]));
+  } else if (clKind === 'ros') {
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', ''], ['Games', ''], ['Per game', ''], ['Consensus', '']], rows, r => [
+      td(r.rank, 'rank'), clName(r, null), td(r.proj.toFixed(1), 'avg'), td(r.games.toFixed(1), 'muted'),
+      td(r.ppg.toFixed(1)), clConsensus(r),
+    ]));
+  } else {
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', ''], ['Availability', ''], ['Consensus', '']], rows, r => [
+      td(r.rank, 'rank'), clName(r, null), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
+      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), clConsensus(r),
+    ]));
+  }
+  const m = CL.model || {};
+  document.getElementById('cl-foot').textContent = `Built by this site from its own database of ${(m.games || 0).toLocaleString()} NFL box scores `
+    + `(${(m.seasons || []).join('–')}), ages, ESPN's injury report and betting lines. No other site's rankings or projections go in. `
+    + `Consensus is the main Player rankings board, shown only to compare: ▲ means Claude ranks the player higher. Click a player for his profile and game logs.`;
+}
+
+function renderClaudeAccuracy(body) {
+  const fmt = v => v == null ? '–' : v.toFixed(2);
+  const bt = CL.backtest || {};
+  const intro = el('div', 'card');
+  intro.appendChild(el('h2', '', 'How accurate is it?'));
+  intro.appendChild(el('p', 'note', 'Accuracy is rank correlation with what actually happened: 1 means the order was exactly right, 0 means no better than random. Weekly fantasy scoring is very noisy, so even good rankings land around 0.3–0.5.'));
+  body.appendChild(intro);
+  if (Object.keys(bt).length) {
+    const c = el('div', 'card');
+    c.appendChild(el('h3', '', 'This season, tested blind'));
+    c.appendChild(el('p', 'note', `Each week of ${D.season} so far, projected by a model trained only on earlier seasons, against a plain average of each player's recent points. Same players for both.`));
+    const rows = ALL_POS.filter(p => bt[p]).map(p => Object.assign({p}, bt[p]));
+    c.appendChild(clTable([['Position', 'l'], ['Claude', ''], ['Recent average', ''], ['Weeks', '']], rows, r => [
+      td(posLabel(r.p), 'l'), td(fmt(r.model), r.model >= r.average ? 'cl-win good' : ''), td(fmt(r.average), r.average > r.model ? 'cl-win' : ''), td(r.weeks, 'muted'),
+    ]));
+    body.appendChild(c);
+  }
+  const acc = CL.accuracy || {};
+  const c = el('div', 'card');
+  c.appendChild(el('h3', '', 'Claude vs consensus, week by week'));
+  const weeks = (acc.weeks || []).filter(w => Object.keys(w.consensus || {}).length);
+  if (!weeks.length) {
+    c.appendChild(el('p', 'note', 'Each week\'s Claude and consensus boards are saved before kickoff and scored once the games are played. The first results appear after this week\'s games.'));
+  } else {
+    const top = acc.top || {};
+    c.appendChild(el('p', 'note', 'Each board\'s top players at a position (' + ALL_POS.filter(p => top[p]).map(p => `${posLabel(p)} ${top[p]}`).join(', ') + '), scored on how well their order matched the points they actually scored.'));
+    const rows = [];
+    weeks.slice().reverse().forEach(w => ALL_POS.forEach(p => { if (w.claude[p] && w.consensus[p]) rows.push({w: w.week, p, a: w.claude[p], b: w.consensus[p]}); }));
+    const better = (x, y) => (x == null ? -9 : x) > (y == null ? -9 : y);
+    c.appendChild(clTable([['Week', ''], ['Position', 'l'], ['Claude', ''], ['Consensus', ''], ['Claude top pts', ''], ['Consensus top pts', '']], rows, r => [
+      td(r.w), td(posLabel(r.p), 'l'), td(fmt(r.a.corr), better(r.a.corr, r.b.corr) ? 'cl-win good' : ''), td(fmt(r.b.corr), better(r.b.corr, r.a.corr) ? 'cl-win' : ''),
+      td(r.a.pts.toFixed(1), 'muted'), td(r.b.pts.toFixed(1), 'muted'),
+    ]));
+  }
+  body.appendChild(c);
+}
+
+document.getElementById('cl-q').addEventListener('input', e => { clQuery = e.target.value.trim().toLowerCase(); renderClaude(); });
 
 // ---------------------------------------------------------------- rankings tab
 

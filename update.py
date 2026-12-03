@@ -194,6 +194,18 @@ def run_football(args, today: date) -> int:
         except Exception as exc:
             print(f"  FAIL depth    ESPN {type(exc).__name__}: {exc}", file=sys.stderr)
 
+    # Claude rankings: the site's own boards, from its own database of raw box scores.
+    claude_data = {}
+    if not args.demo:
+        try:
+            from rankings.claude import build as claude_build
+            claude_data = claude_build.build(season, week, player_data, meta or {}, slate_data, types)
+            sizes = {k: sum(len(v) for v in claude_data[k]["rankings"].values()) for k in ("week", "ros", "dynasty")}
+            print(f"  ok   claude   rankings      {sizes['week']} week, {sizes['ros']} rest of season, {sizes['dynasty']} dynasty; "
+                  f"{claude_data['model']['games']} games in the database")
+        except Exception as exc:  # the tab says it's unavailable; the rest of the site is unaffected
+            print(f"  FAIL claude   {type(exc).__name__}: {exc}", file=sys.stderr)
+
     # Dynasty trade values: the market's, or an estimate from the board if the market is unavailable.
     boards = (types["dynasty"].get("rankings") or {}).values()
     ranked = [r["sid"] for r in sorted((r for rows in boards for r in rows if r.get("sid")), key=lambda r: r["rank"])]
@@ -230,6 +242,7 @@ def run_football(args, today: date) -> int:
         "types": types,
         "players": player_data,
         "leagues": league_data,
+        "claude": claude_data,
     }
     data_file.parent.mkdir(parents=True, exist_ok=True)
     data_file.write_text(json.dumps(data, indent=1))

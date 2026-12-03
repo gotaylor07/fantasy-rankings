@@ -1,0 +1,101 @@
+"""The site's own player database: raw weekly box scores, no one else's rankings or projections.
+
+One row per player per game, with the team he played for, snaps, the raw counting stats
+and full-PPR points worked out from them. Finished seasons are fetched once and kept in
+data/claude/db/<season>.json; the current season's finished weeks are refreshed by each run.
+
+Source: Sleeper's public weekly stats feed (box-score numbers only: ranks and projections
+in that feed are never stored), back to 2012, the first season with snap counts.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+from ..sources import LINEUP_POSITIONS, sleeper_stats
+
+ROOT = Path(__file__).resolve().parents[2]
+DB_DIR = ROOT / "data" / "claude" / "db"
+FIRST_SEASON = 2012
+
+# Raw stats kept for each game. Anything ranking- or projection-like in the feed is dropped.
+FIELDS = [
+    "gp", "gs", "off_snp", "tm_off_snp",
+    "pass_att", "pass_cmp", "pass_yd", "pass_td", "pass_int", "pass_air_yd", "pass_rz_att", "pass_sack", "pass_2pt",
+    "rush_att", "rush_yd", "rush_td", "rush_rz_att", "rush_2pt",
+    "rec_tgt", "rec", "rec_yd", "rec_td", "rec_air_yd", "rec_rz_tgt", "rec_2pt",
+    "fum_lost",
+    # kickers
+    "fgm", "fga", "fgm_yds", "xpm", "xpa", "fgm_50p",
+    # defenses
+    "pts_allow", "yds_allow", "sack", "int", "fum_rec", "def_td", "safe", "blk_kick", "def_st_td",
+]
+COLS = ["pid", "pos", "team", "opp", "week", "date", "pts"] + FIELDS
+
+
+def ppr_points(st: dict, pos: str) -> float:
+    """Full-PPR points from the raw numbers (our own scoring, not the feed's)."""
+    g = lambda k: float(st.get(k) or 0)
+    if pos == "K":
+        return round(3 * g("fgm") + 2 * g("fgm_50p") + g("xpm") - (g("fga") - g("fgm")) - (g("xpa") - g("xpm")), 2)
+    if pos == "DEF":
+        pa = g("pts_allow")
+        tier = 10 if pa == 0 else 7 if pa <= 6 else 4 if pa <= 13 else 1 if pa <= 20 else 0 if pa <= 27 else -1 if pa <= 34 else -4
+        return round(tier + g("sack") + 2 * (g("int") + g("fum_rec") + g("safe") + g("blk_kick")) + 6 * (g("def_td") + g("def_st_td")), 2)
+    return round(
+        0.04 * g("pass_yd") + 4 * g("pass_td") - 2 * g("pass_int") + 2 * (g("pass_2pt") + g("rush_2pt") + g("rec_2pt"))
+        + 0.1 * (g("rush_yd") + g("rec_yd")) + 6 * (g("rush_td") + g("rec_td")) + g("rec") - 2 * g("fum_lost"), 2)
+
+
+def _rows(entries: list, week: int) -> list:
+    rows = []
+    for e in entries:
+        st = e.get("stats") or {}
+        pos = (e.get("player") or {}).get("position")
+        if pos not in LINEUP_POSITIONS or not st.get("gp"):
+            continue
+        if "off_snp" not in st and "snp" in st:
+            st = dict(st, off_snp=st["snp"])
+        rows.append([str(e.get("player_id")), pos, e.get("team") or "", e.get("opponent") or "", week, e.get("date") or "",
+                     ppr_points(st, pos)] + [st.get(f) or 0 for f in FIELDS])
+    return rows
+
+
+def weeks_in(season: int) -> int:
+    return 18 if season >= 2021 else 17
+
+
+def load_season(season: int, through_week: int | None = None, fetch=sleeper_stats) -> list:
+    """Every player-game row of a season. A finished season is cached for good; the current one
+    (through_week given) is cached per week, and a week is re-fetched until it's 3 days old."""
+    DB_DIR.mkdir(parents=True, exist_ok=True)
+    path = DB_DIR / f"{season}.json"
+    cached = json.loads(path.read_text()) if path.exists() else None
+    if cached and cached.get("complete"):
+        return cached["rows"]
+    weeks = (cached or {}).get("weeks", {})
+    last = weeks_in(season) if through_week is None else through_week
+    for w in range(1, last + 1):
+        stamp = weeks.get(str(w), {}).get("at", 0)
+        if str(w) in weeks and (through_week is None or w < last - 1 or time.time() - stamp > 3 * 86400):
+            continue
+        weeks[str(w)] = {"at": time.time(), "rows": _rows(fetch(season, w), w)}
+    out = {"cols": COLS, "complete": through_week is None, "weeks": weeks}
+    if through_week is None:
+        out = {"cols": COLS, "complete": True, "rows": [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]}
+    path.write_text(json.dumps(out, separators=(",", ":")))
+    return out["rows"] if through_week is None else [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]
+
+
+def load(season: int, week: int) -> dict:
+    """{season: rows} for every season from FIRST_SEASON through the current one's finished weeks."""
+    out = {}
+    for s in range(FIRST_SEASON, season):
+        fresh = not (DB_DIR / f"{s}.json").exists()
+        out[s] = load_season(s)
+        if fresh:
+            print(f"  ok   claude   database {s}: {len(out[s])} player-games", file=sys.stderr)
+    out[season] = load_season(season, week - 1) if week > 1 else []
+    return out
