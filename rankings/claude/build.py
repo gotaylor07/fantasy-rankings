@@ -14,13 +14,14 @@ from datetime import date
 
 from . import db as DB
 from . import dynasty as DY
-from .features import C, SKILL, FEATURES, Index, vector
+from .features import C, SKILL, Index, feature_names, vector
 from .model import Ridge, spearman
 
 POSITIONS = SKILL + ("K", "DEF")
 LIMITS = {"QB": 36, "RB": 72, "WR": 96, "TE": 36, "K": 32, "DEF": 32}
 ALPHA = 20.0
 LAST_FANTASY_WEEK = 17
+PLAYOFF_WEEKS = (15, 16, 17)   # most leagues' fantasy playoffs, shown as their own column
 SCORE_TOP = {"QB": 12, "RB": 24, "WR": 36, "TE": 12, "K": 12, "DEF": 12}   # accuracy is judged on each board's top N
 BOARDS_DIR = DB.ROOT / "data" / "claude" / "boards"
 NO_PLAY = {"Out", "IR", "PUP", "Sus", "NA"}
@@ -62,10 +63,10 @@ def _fit_week_models(index, seasons):
     models, spread = {}, {}
     for pos in POSITIONS:
         tr = [r for r in rows if r[0] == pos]
-        m = Ridge(ALPHA).fit([vector(r[4]) for r in tr], [r[5] for r in tr])
+        m = Ridge(ALPHA).fit([vector(r[4], pos) for r in tr], [r[5] for r in tr])
         models[pos] = m
         # How far actual scores land from the projection (25th and 75th percentile, as a share of it).
-        ratios = sorted(r[5] / p for r in tr for p in [m.predict(vector(r[4]))] if p >= 5)
+        ratios = sorted(r[5] / p for r in tr for p in [m.predict(vector(r[4], pos))] if p >= 5)
         spread[pos] = (ratios[len(ratios) // 4], ratios[3 * len(ratios) // 4]) if ratios else (0.6, 1.4)
     return models, spread
 
@@ -238,9 +239,16 @@ def _notes(f, pos, implied, qb_note=None):
             out.append(f"Target share {round(100 * f['tgt_sh'])}%")
         if pos in ("RB", "QB") and f["rush_sh"] >= 0.1:
             out.append(f"Carry share {round(100 * f['rush_sh'])}%")
-    d = round(100 * (f["opp_ratio"] - 1))
-    if abs(d) >= 5:
-        out.append(f"Opponent allows {'+' if d > 0 else ''}{d}% to {pos if pos != 'DEF' else 'defenses'}")
+    if pos in SKILL:
+        d = round(100 * (f["opp_def"] - 1))
+        if abs(d) >= 8:
+            out.append(f"Opponent's defense allows {'+' if d > 0 else ''}{d}% points")
+    else:
+        d = round(100 * (f["opp_ratio"] - 1))
+        if abs(d) >= 5:
+            out.append(f"Opponent allows {'+' if d > 0 else ''}{d}% to {'kickers' if pos == 'K' else 'defenses'}")
+    if f.get("home") == -1.0:
+        out.append("Away")
     if implied is not None:
         out.append(f"{'Opponent' if pos == 'DEF' else 'Team'} expected to score {implied:.1f}")
     if qb_note:
@@ -264,7 +272,13 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
     data = DB.load(season, week)
     birth = {k: v.get("birth_date") for k, v in meta.items() if v.get("birth_date")}
     years_exp = {k: v.get("years_exp") for k, v in meta.items()}
-    index = Index(data, birth)
+    sched = {}
+    for s_ in data:
+        try:
+            sched[s_] = DB.schedule(s_)
+        except Exception as exc:   # without it, games just count as neither home nor away
+            print(f"  FAIL claude   schedule {s_}: {type(exc).__name__}: {exc}")
+    index = Index(data, birth, sched)
     train_seasons = set(range(DB.FIRST_SEASON + 1, season + 1))
     models, spread = _fit_week_models(index, train_seasons)
     avail_models, lines = _fit_availability(index, season)
@@ -286,7 +300,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         if pos in SKILL and avail_models.get(pos) and a3 is not None:
             base = min(1.0, max(0.5, avail_models[pos].predict([a3])))
         ret_week = _return_week(p, tgames) if p.get("i") in NO_PLAY else None
-        ros_total, ros_games, f_week = 0.0, 0.0, None
+        ros_total, ros_games, f_week, playoff = 0.0, 0.0, None, 0.0
         for w in sorted(tgames, key=int):
             opp, day = tgames[w][0], _date(tgames[w][1]) or date(season, 10, 1)
             imp = implied.get(team) if int(w) == week and pos != "DEF" else (implied.get(opp) if int(w) == week else None)
@@ -294,12 +308,14 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             f = index.features(sid, pos, season, int(w), team, opp, day, team_pts_override=imp, qb_now=qbs.quality(qb))
             if f is None:
                 break
-            proj = max(0.0, models[pos].predict(vector(f))) * _qb_adjust(pos, f, qbs.quality(qb))
+            proj = max(0.0, models[pos].predict(vector(f, pos))) * _qb_adjust(pos, f, qbs.quality(qb))
             chance = 0.0 if _out_for_season(p, index, sid, season, week) else _play_chance(p, int(w), week, ret_week, base)
             if pos == "QB" and qb and qb != sid:   # a QB only scores in the weeks he's expected to start
                 chance = 0.0
             ros_total += proj * chance
             ros_games += chance
+            if int(w) in PLAYOFF_WEEKS:
+                playoff += proj * chance
             if int(w) == week:
                 f_week = (f, proj, chance, imp, qb)
         if f_week and f_week[2] > 0:
@@ -314,6 +330,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         if ros_total > 0:
             ros_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "proj": round(ros_total, 1),
                                   "games": round(ros_games, 1), "ppg": round(ros_total / ros_games, 1) if ros_games else 0,
+                                  "playoff": round(playoff, 1),
                                   "cons": cons_r.get(sid)})
         if pos in SKILL and dyn_lines.get(sid):
             L = dyn_lines[sid]
@@ -353,11 +370,11 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
     return {
         "week": {"tab": f"Week {week}", "rankings": out["week"],
                  "description": f"Projected full-PPR points for Week {week}, from each player's recent usage and production, "
-                                "his team's scoring, the opponent's defense against the position, the betting lines and the QB "
+                                "his team's scoring, the opponent's defense, home or away, the betting lines and the QB "
                                 "expected to start compared with the QBs he's played with."},
         "ros": {"tab": "Rest of season", "rankings": out["ros"],
                 "description": f"Projected full-PPR points from Week {week} through Week {LAST_FANTASY_WEEK}: every remaining game "
-                               "against its opponent with the QB expected to start that week (an injured starter counts again "
+                               "against its opponent (home or away) with the QB expected to start that week (an injured starter counts again "
                                "from his expected return), times the chance he plays (injury report now, injury history after)."},
         "dynasty": {"tab": "Dynasty", "rankings": out["dynasty"],
                     "description": "Expected full-PPR points over the next five seasons (each later season counts for less), "
@@ -367,7 +384,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         "accuracy": accuracy,
         "backtest": holdout,
         "model": {"seasons": [min(data), season], "games": sum(len(v) for v in data.values()),
-                  "weights": {pos: models[pos].weights(FEATURES) for pos in POSITIONS}},
+                  "weights": {pos: models[pos].weights(feature_names(pos)) for pos in POSITIONS}},
     }
 
 
@@ -385,7 +402,7 @@ def backtest(index, season, week):
                 by[r[2]].append(r)
         cm, cb = [], []
         for w, g in by.items():
-            pr = [models[pos].predict(vector(r[4])) for r in g]
+            pr = [models[pos].predict(vector(r[4], pos)) for r in g]
             common = sorted(range(len(g)), key=lambda i: -(g[i][4]["pts"] + pr[i]))[:LIMITS[pos] // 2]
             a = spearman([pr[i] for i in common], [g[i][5] for i in common])
             b = spearman([g[i][4]["pts"] for i in common], [g[i][5] for i in common])

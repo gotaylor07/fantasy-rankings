@@ -89,6 +89,28 @@ def load_season(season: int, through_week: int | None = None, fetch=sleeper_stat
     return out["rows"] if through_week is None else [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]
 
 
+def schedule(season: int, fetch=None) -> dict:
+    """{(week, team): True if home, False if away} for a regular season. Finished seasons are cached for good."""
+    DB_DIR.mkdir(parents=True, exist_ok=True)
+    path = DB_DIR / f"schedule-{season}.json"
+    games = None
+    if path.exists():
+        cached = json.loads(path.read_text())
+        if cached.get("complete") or time.time() - path.stat().st_mtime < 86400:
+            games = cached["games"]
+    if games is None:
+        from ..sources import _get
+        games = (fetch or (lambda s: _get(f"https://api.sleeper.com/schedule/nfl/regular/{s}").json()))(season)
+        done = bool(games) and all(g.get("status") == "complete" for g in games)
+        games = [[g["week"], g["home"], g["away"]] for g in games if g.get("home") and g.get("away")]
+        path.write_text(json.dumps({"complete": done, "games": games}))
+    out = {}
+    for w, home, away in games:
+        out[(w, home)] = True
+        out[(w, away)] = False
+    return out
+
+
 def load(season: int, week: int) -> dict:
     """{season: rows} for every season from FIRST_SEASON through the current one's finished weeks."""
     out = {}

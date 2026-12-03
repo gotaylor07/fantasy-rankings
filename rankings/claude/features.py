@@ -21,8 +21,20 @@ TEAM_WINDOW = 8
 # Model inputs, in order. Shares are of the player's team's total in the same games.
 FEATURES = [
     "pts", "prev_ppg", "snap", "tgt", "tgt_sh", "rush", "rush_sh", "air_sh", "rz", "pass_att", "yds", "tds",
-    "team_pts", "opp_ratio", "pts_x_opp", "pts_x_team", "games", "age", "pts3", "snap3", "touch3",
+    "team_pts", "pts_x_team", "games", "age", "pts3", "snap3", "touch3", "home", "pts_x_home",
 ]
+# How the opponent is measured, per position: whichever measure predicted best on seasons the model never saw
+# (2024-25, trained on 2013-23). For QB/RB/WR/TE, points allowed to the position was no better than nothing;
+# the defense's overall points allowed over 16 games was steadier and at least as good.
+OPPONENT = {
+    "QB": ["opp_def", "pts_x_oppdef"], "RB": ["opp_def", "pts_x_oppdef"],
+    "WR": ["opp_def", "pts_x_oppdef"], "TE": ["opp_def", "pts_x_oppdef"],
+    "K": ["opp_ratio", "pts_x_opp", "opp_def", "pts_x_oppdef"], "DEF": ["opp_ratio", "pts_x_opp"],
+}
+
+
+def feature_names(pos: str) -> list:
+    return FEATURES + OPPONENT[pos]
 # Also computed for every game but applied separately (build.QB_EFFECT), because QB changes are too rare for
 # the regression to weigh them properly: qb_hist (QB quality he's had), qb_now (the QB he'll have), qb_change.
 QB_WINDOW = 32        # a QB's quality is judged on his last 32 games...
@@ -37,14 +49,16 @@ def _f(row, col):
 class Index:
     """Per-player game lists and per-team context, for every season in the database."""
 
-    def __init__(self, db: dict, birth: dict):
+    def __init__(self, db: dict, birth: dict, schedule: dict | None = None):
         self.birth = birth
+        self.schedule = schedule or {}                 # season -> {(week, team): True if home}
         self.games = defaultdict(list)                 # pid -> [(season, week, row)] in order
         team_tot = defaultdict(lambda: defaultdict(float))   # (s, w, team) -> totals
         self.team_pts = {}                             # (s, w, team) -> points scored
         allow = defaultdict(float)                     # (s, w, defense, pos) -> points allowed
         played = set()                                 # (s, w, team) with a game
         self.pos_of = {}
+        self.def_allow = {}                            # (s, w, defense) -> points it allowed
         for s in sorted(db):
             for r in db[s]:
                 pid, pos, team, opp, w = r[C["pid"]], r[C["pos"]], r[C["team"]], r[C["opp"]], r[C["week"]]
@@ -54,6 +68,7 @@ class Index:
                 allow[(s, w, opp, pos)] += r[C["pts"]]
                 if pos == "DEF":
                     self.team_pts[(s, w, opp)] = _f(r, "pts_allow")
+                    self.def_allow[(s, w, team)] = _f(r, "pts_allow")
                     continue
                 t = team_tot[(s, w, team)]
                 for k in ("rec_tgt", "rush_att", "rec_air_yd", "pass_att"):
@@ -139,6 +154,13 @@ class Index:
         v = self._trailing(team, s, w, lambda a, b: self.team_pts.get((a, b, team)))
         return v if v is not None else 21.5
 
+    def opp_defense(self, defense, s, w):
+        """Points the defense has allowed per game over its last 16 games, relative to 21.5 (1.0 = average)."""
+        tg = self.team_games.get(defense, [])
+        i = bisect_left(tg, (s, w))
+        vals = [self.def_allow[(a, b, defense)] for a, b in tg[max(0, i - 16):i] if (a, b, defense) in self.def_allow]
+        return (sum(vals) / len(vals)) / 21.5 if vals else 1.0
+
     def opp_ratio(self, defense, pos, s, w):
         """How many points the defense has allowed to this position, relative to an average defense (1.0)."""
         lg = self.league_allow.get((s, pos)) or self.league_allow.get((s - 1, pos)) or 1
@@ -218,6 +240,11 @@ class Index:
             qb_now = self.game_qb(s, w, team)   # training: whoever actually started
         f["qb_now"] = qb_now if qb_now is not None else f["qb_hist"]
         f["qb_change"] = f["qb_now"] - f["qb_hist"]
+        h = self.schedule.get(s, {}).get((w, team))
+        f["home"] = 0.0 if h is None else (1.0 if h else -1.0)
+        f["pts_x_home"] = f["pts"] * f["home"]
+        f["opp_def"] = self.opp_defense(opp, s, w) if pos != "DEF" else 1.0
+        f["pts_x_oppdef"] = f["pts"] * (f["opp_def"] - 1)
         return f
 
     def training_rows(self, positions, seasons):
@@ -251,5 +278,5 @@ def _day(row, season):
         return date(season, 10, 15)
 
 
-def vector(f: dict) -> list:
-    return [f[k] for k in FEATURES]
+def vector(f: dict, pos: str) -> list:
+    return [f[k] for k in feature_names(pos)]

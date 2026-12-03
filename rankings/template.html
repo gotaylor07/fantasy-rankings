@@ -1767,9 +1767,10 @@ function renderClaude() {
       td([r.play != null ? `${r.play}% to play` : null, ...(r.notes || [])].filter(Boolean).join(' · '), 'l cl-why'),
     ]));
   } else if (clKind === 'ros') {
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', ''], ['Games', ''], ['Per game', ''], ['Consensus', '']], rows, r => [
+    const po = rows.some(r => r.playoff != null) && D.week <= 17;
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', ''], ['Games', ''], ['Per game', ''], ...(po ? [['Weeks 15–17', '']] : []), ['Consensus', '']], rows, r => [
       td(r.rank, 'rank'), clName(r, null), td(r.proj.toFixed(1), 'avg'), td(r.games.toFixed(1), 'muted'),
-      td(r.ppg.toFixed(1)), clConsensus(r),
+      td(r.ppg.toFixed(1)), ...(po ? [td(r.playoff != null ? r.playoff.toFixed(1) : '–', 'muted')] : []), clConsensus(r),
     ]));
   } else {
     body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', ''], ['Availability', ''], ['QB next season', 'l'], ['Consensus', '']], rows, r => [

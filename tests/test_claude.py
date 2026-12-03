@@ -58,5 +58,23 @@ class QBTests(unittest.TestCase):
         self.assertEqual(dynasty.qb_factor("QB", -1.0), 1.0)
 
 
+class ScheduleTests(unittest.TestCase):
+    def test_schedule_marks_home_and_away(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        feed = [{"week": 1, "home": "BUF", "away": "NE", "status": "complete"}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "DB_DIR", Path(tmp)):
+            out = db.schedule(2013, fetch=lambda s: feed)
+        self.assertEqual(out, {(1, "BUF"): True, (1, "NE"): False})
+
+    def test_every_position_has_an_opponent_measure(self):
+        from rankings.claude import features
+        for pos in build.POSITIONS:
+            names = features.feature_names(pos)
+            self.assertIn("home", names)
+            self.assertTrue(set(names) & {"opp_def", "opp_ratio"})
+
+
 if __name__ == "__main__":
     unittest.main()
