@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fantasy Rankings</title>
 <link rel="manifest" href="__MANIFEST__">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -62,7 +62,7 @@ html{background:var(--bg)}
 body{margin:0;min-height:100vh;color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   background:radial-gradient(900px 500px at 8% -10%,var(--bg-glow-1),transparent 70%),radial-gradient(800px 500px at 100% 0%,var(--bg-glow-2),transparent 70%),var(--bg);background-attachment:fixed;
   -webkit-font-smoothing:antialiased}
-.wrap{max-width:1020px;margin:0 auto;padding:24px 16px 56px}
+.wrap{max-width:1020px;margin:0 auto;padding:18px 16px calc(100px + env(safe-area-inset-bottom))}
 .hero{display:flex;align-items:center;gap:14px;margin-bottom:18px}
 .gear{flex:none;width:44px;height:44px;display:grid;place-items:center;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;box-shadow:var(--shadow);transition:transform .2s}
 .gear:hover{transform:rotate(30deg);border-color:var(--accent)}
@@ -87,17 +87,28 @@ dialog.settings{width:min(420px,calc(100vw - 24px))}
 .sport a:hover{color:var(--text)}
 .sport a[aria-current=page]{color:var(--accent-text);background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 70%,var(--accent-2)))}
 .logo{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 6px 18px var(--bg-glow-1)}
+.sport-btn{position:relative;text-decoration:none;transition:transform .15s}
+.sport-btn:hover{transform:scale(1.05)}
+.sport-btn:active{transform:scale(.95)}
+.sport-swap{position:absolute;right:-5px;bottom:-5px;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--text);background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
+.hero .hero-btns{margin-left:auto}
 h1{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:0}
 h1 span{color:var(--muted);font-weight:600}
 h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0 0 4px}
 h3{font-size:14px;margin:16px 0 6px}
 .sub{color:var(--muted);margin:2px 0 0;font-size:13px}
 .banner{background:var(--warn-bg);color:var(--warn-text);padding:9px 13px;border-radius:10px;margin-bottom:14px;font-size:13px}
-.nav{display:inline-flex;gap:4px;padding:4px;margin-bottom:18px;background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow)}
-.nav button{border:0;background:none;color:var(--muted);font:inherit;font-weight:600;padding:8px 18px;border-radius:999px;cursor:pointer}
+/* Main sections: a tab bar fixed to the bottom of the screen, above the iPhone home indicator. */
+.nav{position:fixed;z-index:40;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));
+  width:min(620px,calc(100% - 20px));display:flex;gap:2px;padding:5px;background:color-mix(in srgb,var(--card) 88%,transparent);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:22px;
+  box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.nav button{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;color:var(--muted);
+  font:inherit;font-size:11px;font-weight:600;padding:6px 2px 5px;border-radius:16px;cursor:pointer;white-space:nowrap}
+.nav button[hidden]{display:none}
 .nav button:hover{color:var(--text)}
 .nav-short{display:none}
-.nav button[aria-selected=true]{color:var(--accent-text);background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 70%,var(--accent-2)))}
+.nav button[aria-selected=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .tab{border:1px solid var(--line);background:var(--card);color:var(--text);padding:6px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:14px;font-weight:500;transition:background .15s,border-color .15s}
 .tab:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
@@ -130,6 +141,8 @@ td.wrap{white-space:normal;min-width:160px}
 .foot{color:var(--muted);font-size:12px;margin-top:14px}
 .good{color:var(--good)}
 .cl-why{font-size:12px;color:var(--muted);min-width:220px;white-space:normal}
+.cl-sub{font-size:11.5px;color:var(--muted);white-space:normal;margin:2px 0 0 33px;line-height:1.35}
+.m-only,.m-only-i{display:none}
 .cl-cons{white-space:nowrap}
 .cl-diff{font-size:11px;margin-left:4px}
 .cl-path{font-size:12px;color:var(--muted);white-space:nowrap}
@@ -430,6 +443,7 @@ tr.cur-week.live td{background:color-mix(in srgb,#ef4444 8%,var(--card))}
 .mu-name{display:flex;align-items:center;gap:6px;font-size:17px;font-weight:700}
 .mu-pts{font-size:34px;font-weight:800;letter-spacing:-.02em;margin-top:6px;font-variant-numeric:tabular-nums}
 .mu-win{font-weight:700;margin-top:4px}
+.mu-best{font-size:13px;font-weight:600;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
 .mu-vs{color:var(--muted);font-weight:700}
 /* Matchup lineups sit side by side, so let names and game times wrap rather than push the points out of view. */
 .mu-grid th,.mu-grid td{padding:7px 8px}
@@ -508,20 +522,36 @@ td.cell-start .desc,td.cell-sit .desc{font-weight:400;font-size:11px}
 .gv-play{flex-wrap:wrap}
 .gv-play.score .gv-score{display:block;flex-basis:100%;padding-left:36px}
 }
-@media (max-width:640px){.gv-big-score{font-size:26px}.gv-big-logo{width:32px;height:32px}.gv-team-name{font-size:14px}.d-offer{grid-template-columns:repeat(2,minmax(0,1fr))}.g-stage{grid-template-columns:1fr}.g-left{position:static}.g-card.big .pl-photo{width:110px;height:110px}.mu-score{gap:8px;padding:12px}.mu-grid th,.mu-grid td{padding:6px 5px;font-size:13px}.mu-grid th{font-size:10px;letter-spacing:.03em}.mu-grid .face{width:22px;height:22px}.mu-grid .ptag .pos{display:none}.mu-name{font-size:14px;flex-wrap:wrap;gap:4px}.mu-side .desc{font-size:11px}.mu-pts{font-size:26px}.mu-win{font-size:13px}.mu-vs{font-size:12px}.hero{flex-wrap:wrap}.sport{margin-left:0}.connect,.trade-grid{grid-template-columns:minmax(0,1fr)}th,td{padding:8px 9px}.pl-photo{width:76px;height:76px}.dlg-head{flex-wrap:wrap}.nav{display:flex;width:100%;overflow-x:auto;scrollbar-width:none}.nav::-webkit-scrollbar{display:none}.nav button{flex:1 0 auto;padding:8px 7px;font-size:12.5px;white-space:nowrap}.nav-full{display:none}.nav-short{display:inline}h1{font-size:20px}}
+@media (max-width:640px){.gv-big-score{font-size:26px}.gv-big-logo{width:32px;height:32px}.gv-team-name{font-size:14px}.d-offer{grid-template-columns:repeat(2,minmax(0,1fr))}.g-stage{grid-template-columns:1fr}.g-left{position:static}.g-card.big .pl-photo{width:110px;height:110px}.mu-score{gap:8px;padding:12px}.mu-grid th,.mu-grid td{padding:6px 5px;font-size:13px}.mu-grid th{font-size:10px;letter-spacing:.03em}.mu-grid .face{width:22px;height:22px}.mu-grid .ptag .pos{display:none}.mu-name{font-size:14px;flex-wrap:wrap;gap:4px}.mu-side .desc{font-size:11px}.mu-pts{font-size:26px}.mu-win{font-size:13px}.mu-vs{font-size:12px}.hero{flex-wrap:wrap}.sport{margin-left:0}.connect,.trade-grid{grid-template-columns:minmax(0,1fr)}th,td{padding:8px 9px}.pl-photo{width:76px;height:76px}.dlg-head{flex-wrap:wrap}h1{font-size:20px}}
+/* Phones: related tabs stay on one row, and ranking tables fit the screen without sideways scrolling. */
+@media (max-width:640px){
+  .wrap{padding-left:10px;padding-right:10px}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:4px;margin-bottom:8px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:none;white-space:nowrap;padding:5px 8.5px;font-size:12.5px}
+  .m-hide{display:none}
+  .m-only{display:block}
+  .m-only-i{display:inline}
+  .cl-cons .cl-diff{display:block;margin:0;line-height:1.1}
+  #view-rankings th,#view-rankings td,#view-claude th,#view-claude td{padding:7px 4px;font-size:13px}
+  #view-rankings th,#view-claude th{font-size:9.5px;letter-spacing:.02em;white-space:normal;line-height:1.2;vertical-align:bottom}
+  #view-rankings td.l,#view-claude td.l{white-space:normal}
+  #view-rankings .rank,#view-claude .rank{width:22px}
+  #view-rankings .ptag,#view-claude .ptag{flex-wrap:wrap;column-gap:5px;row-gap:2px}
+  #view-rankings .face,#view-claude .face{width:22px;height:22px}
+  .cl-sub{margin-left:0}
+  .cl-path{white-space:normal;font-size:11px}
+}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="hero">
-    <div class="logo" aria-hidden="true">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cx="12" cy="12" rx="10" ry="6.2" transform="rotate(-35 12 12)"/><path d="M9 15l6-6M10.5 10.5l1.5 1.5M12 9l1.5 1.5M9 12l1.5 1.5"/></svg>
-    </div>
-    <div>
-      <h1 id="title">Fantasy rankings <span>· Full PPR</span></h1>
-      <p class="sub" id="sub"></p>
-    </div>
-    <nav class="sport" id="sport" aria-label="Sport"></nav>
+    <a class="logo sport-btn" id="sportBtn" href="#">
+      <svg id="icon-football" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="6.2" transform="rotate(-35 12 12)"/><path d="M9 15l6-6M10.5 10.5l1.5 1.5M12 9l1.5 1.5M9 12l1.5 1.5"/></svg>
+      <svg id="icon-basketball" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="display:none"><circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5v19M5.3 5.3c3.2 3 3.2 10.4 0 13.4M18.7 5.3c-3.2 3-3.2 10.4 0 13.4"/></svg>
+      <span class="sport-swap" aria-hidden="true">⇄</span>
+    </a>
     <div class="hero-btns">
     <button type="button" class="gear refresh" id="refreshBtn" aria-label="Refresh the site" title="Refresh (loads the latest update)">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
@@ -536,14 +566,14 @@ td.cell-start .desc,td.cell-sit .desc{font-weight:400;font-size:11px}
     <div class="dlg-body" id="set-body"></div>
   </dialog>
   <div class="banner" id="banner" hidden></div>
-  <div class="nav" role="tablist">
-    <button type="button" role="tab" id="nav-rankings" aria-controls="view-rankings"><span class="nav-full">Player rankings</span><span class="nav-short">Rankings</span></button>
-    <button type="button" role="tab" id="nav-slate" aria-controls="view-slate"><span class="nav-full">Weekly slate</span><span class="nav-short">Slate</span></button>
-    <button type="button" role="tab" id="nav-league" aria-controls="view-league">My league</button>
-    <button type="button" role="tab" id="nav-market" aria-controls="view-market">Market</button>
-    <button type="button" role="tab" id="nav-games" aria-controls="view-games">Games</button>
-    <button type="button" role="tab" id="nav-claude" aria-controls="view-claude" hidden><span class="nav-full">Claude rankings</span><span class="nav-short">Claude</span></button>
-  </div>
+  <nav class="nav" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" id="nav-rankings" aria-controls="view-rankings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Rankings</span></button>
+    <button type="button" role="tab" id="nav-slate" aria-controls="view-slate"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg><span>Slate</span></button>
+    <button type="button" role="tab" id="nav-league" aria-controls="view-league"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/></svg><span>League</span></button>
+    <button type="button" role="tab" id="nav-market" aria-controls="view-market"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg><span>Market</span></button>
+    <button type="button" role="tab" id="nav-games" aria-controls="view-games"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4M15.5 11.5h.01M18 13.5h.01"/></svg><span>Games</span></button>
+    <button type="button" role="tab" id="nav-claude" aria-controls="view-claude" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7L19 16z"/></svg><span>Claude</span></button>
+  </nav>
 
   <section id="view-rankings" role="tabpanel" aria-labelledby="nav-rankings">
     <div class="tabs" id="types" role="group" aria-label="Ranking type"></div>
@@ -1722,10 +1752,19 @@ function clConsensus(r) {
   return c;
 }
 
+/** A header cell: the full label on wide screens, `short` on phones. */
+function headCell(label, cls, short) {
+  const th = el('th', cls);
+  if (!short || short === label) { th.textContent = label; return th; }
+  th.append(el('span', 'm-hide', label), el('span', 'm-only-i', short));
+  th.title = label;
+  return th;
+}
+
 function clTable(cols, rows, cells) {
   const wrap = el('div', 'tablewrap tall');
   const t = el('table'); const head = el('thead'); const body = el('tbody');
-  const hr = el('tr'); cols.forEach(([h, c]) => hr.appendChild(el('th', c, h))); head.appendChild(hr);
+  const hr = el('tr'); cols.forEach(([h, c, short]) => hr.appendChild(headCell(h, c, short))); head.appendChild(hr);
   if (!rows.length) {
     const tr = el('tr'); const c = td('No players match.', 'empty'); c.colSpan = cols.length; tr.appendChild(c); body.appendChild(tr);
   }
@@ -1734,9 +1773,10 @@ function clTable(cols, rows, cells) {
   return wrap;
 }
 
-function clName(r, opp) {
+function clName(r, opp, sub) {
   const c = td('', 'l');
   c.appendChild(nameTag({sid: r.sid, name: r.name, team: r.sid && P[r.sid] ? P[r.sid].t : r.team, pos: clPos}, {pos: false, opp}));
+  if (sub) c.appendChild(el('div', 'cl-sub m-only', sub));   // phones: the long text column moves under the name
   return c;
 }
 
@@ -1761,21 +1801,24 @@ function renderClaude() {
   document.getElementById('cl-desc').textContent = T.description;
   const rows = (T.rankings[clPos] || []).filter(r => r.name.toLowerCase().includes(clQuery));
   if (clKind === 'week') {
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj', ''], ['Likely range', ''], ['Consensus', ''], ['Why', 'l']], rows, r => [
-      td(r.rank, 'rank'), clName(r, weekOpponents(r.sid && P[r.sid] ? P[r.sid].t : r.team)),
-      td(r.proj.toFixed(1), 'avg'), td(`${r.lo.toFixed(1)}–${r.hi.toFixed(1)}`, 'muted'), clConsensus(r),
-      td([r.play != null ? `${r.play}% to play` : null, ...(r.notes || [])].filter(Boolean).join(' · '), 'l cl-why'),
-    ]));
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj', ''], ['Likely range', '', 'Range'], ['Consensus', '', 'Cons.'], ['Why', 'l m-hide']], rows, r => {
+      const why = [r.play != null ? `${r.play}% to play` : null, ...(r.notes || [])].filter(Boolean).join(' · ');
+      return [
+        td(r.rank, 'rank'), clName(r, weekOpponents(r.sid && P[r.sid] ? P[r.sid].t : r.team), why),
+        td(r.proj.toFixed(1), 'avg'), td(`${r.lo.toFixed(1)}–${r.hi.toFixed(1)}`, 'muted'), clConsensus(r),
+        td(why, 'l cl-why m-hide'),
+      ];
+    }));
   } else if (clKind === 'ros') {
     const po = rows.some(r => r.playoff != null) && D.week <= 17;
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', ''], ['Games', ''], ['Per game', ''], ...(po ? [['Weeks 15–17', '']] : []), ['Consensus', '']], rows, r => [
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', '', 'Proj'], ['Games', ''], ['Per game', '', 'Per gm'], ...(po ? [['Weeks 15–17', '', 'Wk 15–17']] : []), ['Consensus', '', 'Cons.']], rows, r => [
       td(r.rank, 'rank'), clName(r, null), td(r.proj.toFixed(1), 'avg'), td(r.games.toFixed(1), 'muted'),
       td(r.ppg.toFixed(1)), ...(po ? [td(r.playoff != null ? r.playoff.toFixed(1) : '–', 'muted')] : []), clConsensus(r),
     ]));
   } else {
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', ''], ['Availability', ''], ['QB next season', 'l'], ['Consensus', '']], rows, r => [
-      td(r.rank, 'rank'), clName(r, null), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
-      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted'), clConsensus(r),
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', '', 'Next 5 yrs'], ['Availability', '', 'Avail.'], ['QB next season', 'l m-hide'], ['Consensus', '', 'Cons.']], rows, r => [
+      td(r.rank, 'rank'), clName(r, null, r.qb ? `QB next season: ${r.qb}` : null), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
+      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted m-hide'), clConsensus(r),
     ]));
   }
   const m = CL.model || {};
@@ -1880,8 +1923,10 @@ function renderRankings() {
     c.colSpan = 6; tr.appendChild(c); body.appendChild(tr);
   } else {
     const hr = el('tr');
-    [['#', ''], ['Player', 'l'], ['Avg rank', ''], ...sources.map(s => [s, '']), ['Range', '']]
-      .forEach(([h, c]) => hr.appendChild(el('th', c, h)));
+    // Phones get initials for source names (FantasyPros -> FP) so every column fits.
+    const initials = s => (s.match(/[A-Z]/g) || [s[0]]).join('').slice(0, 3);
+    [['#', ''], ['Player', 'l'], ['Avg rank', '', 'Avg'], ...sources.map(s => [s, '', initials(s)]), ['Range', '']]
+      .forEach(([h, c, short]) => hr.appendChild(headCell(h, c, short)));
     head.appendChild(hr);
     rows.forEach(r => {
       const tr = el('tr');
@@ -3993,6 +4038,28 @@ function lineupBreakdown(L, team, w) {
   return {rows: all.filter(r => r.starts), bench: all.filter(r => !r.starts), total, days: days.length};
 }
 
+/** The best lineup a team could still set this week: players whose game has started are locked (a locked starter
+ *  stays in his slot, a locked bench player can't come in), the open slots get the best players not yet playing.
+ *  Values are what's left to score, the same as liveBreakdown, so points already on the board aren't counted twice. */
+function optimalBreakdown(L, team, w) {
+  const val = pl => proj(pl, w, true);
+  const fixed = L.slots.map((slot, i) => { const c = (team.current[i] || {}).pl; return c && SLOT_ELIG[slot] && gameStarted(c) ? c : null; });
+  const fixedKeys = new Set(fixed.filter(Boolean).map(plKey));
+  const free = L.slots.map((s, i) => i).filter(i => SLOT_ELIG[L.slots[i]] && !fixed[i]);
+  const movable = team.players.filter(pl => !fixedKeys.has(plKey(pl)) && !gameStarted(pl));
+  const sub = bestLineup({slots: free.map(i => L.slots[i])}, {players: movable}, null, true, val);
+  let total = fixed.reduce((t, pl) => t + (pl ? val(pl) : 0), 0);
+  free.forEach((i, k) => { if (sub.picks[k]) total += sub.picks[k].pts; });
+  return {total};
+}
+
+/** Win chance for A from projected finals: the less there is left to play, the less the score can swing. */
+function winChance(A, pa, pb, rest, done) {
+  const left = rest + done > 0 ? Math.max(0.02, rest / (rest + done)) : 1;
+  const sd = A.sd * Math.sqrt(left) * Math.SQRT2;
+  return rest < 0.01 ? (pa > pb ? 1 : pa < pb ? 0 : 0.5) : normCdf((pa - pb) / sd);
+}
+
 /** Projected final scores and win chance for one matchup this week. */
 function matchupOdds(L, A, m, w) {
   const teamA = L.teams.find(t => t.id === m.a), teamB = L.teams.find(t => t.id === m.b);
@@ -4002,12 +4069,16 @@ function matchupOdds(L, A, m, w) {
   const lb = started ? liveBreakdown(L, teamB, w) : lineupBreakdown(L, teamB, w);
   const scoreA = live ? m.ap : 0, scoreB = live ? m.bp : 0;
   const pa = scoreA + la.total * A.scale, pb = scoreB + lb.total * A.scale;
-  // The less there is left to play, the less the score can swing.
   const rest = (la.total + lb.total) * A.scale, done = scoreA + scoreB;
-  const left = rest + done > 0 ? Math.max(0.02, rest / (rest + done)) : 1;
-  const sd = A.sd * Math.sqrt(left) * Math.SQRT2;
-  const winA = rest < 0.01 ? (pa > pb ? 1 : pa < pb ? 0 : 0.5) : normCdf((pa - pb) / sd);
-  return {teamA, teamB, la, lb, scoreA, scoreB, pa, pb, winA, started, inPlay: live && (anyLive() || done > 0)};
+  const winA = winChance(A, pa, pb, rest, done);
+  // This week (football): the same, if both teams set their best lineup from here (locked players stay put).
+  let best = null;
+  if (started) {
+    const oa = optimalBreakdown(L, teamA, w), ob = optimalBreakdown(L, teamB, w);
+    const qa = scoreA + oa.total * A.scale, qb = scoreB + ob.total * A.scale;
+    best = {pa: qa, pb: qb, winA: winChance(A, qa, qb, (oa.total + ob.total) * A.scale, done)};
+  }
+  return {teamA, teamB, la, lb, scoreA, scoreB, pa, pb, winA, best, started, inPlay: live && (anyLive() || done > 0)};
 }
 
 function teamLink(t) {
@@ -4081,8 +4152,8 @@ function renderMatchupTab(ctx, box) {
   const o = matchupOdds(L, A, m, w);
   const mine = o.teamA.id === me.id;
   const sides = mine
-    ? [[o.teamA, o.la, o.scoreA, o.pa, o.winA], [o.teamB, o.lb, o.scoreB, o.pb, 1 - o.winA]]
-    : [[o.teamB, o.lb, o.scoreB, o.pb, 1 - o.winA], [o.teamA, o.la, o.scoreA, o.pa, o.winA]];
+    ? [[o.teamA, o.la, o.scoreA, o.pa, o.winA, o.best && o.best.winA, o.best && o.best.pa], [o.teamB, o.lb, o.scoreB, o.pb, 1 - o.winA, o.best && 1 - o.best.winA, o.best && o.best.pb]]
+    : [[o.teamB, o.lb, o.scoreB, o.pb, 1 - o.winA, o.best && 1 - o.best.winA, o.best && o.best.pb], [o.teamA, o.la, o.scoreA, o.pa, o.winA, o.best && o.best.winA, o.best && o.best.pa]];
   const live = sides.some(x => x[2] > 0);
   if (o.inPlay) {
     const badge = el('div', 'desc');
@@ -4104,7 +4175,7 @@ function renderMatchupTab(ctx, box) {
         : `Projected from each team's best lineup for Week ${w}: the players projected to score the most${A.scale !== 1 ? `, scaled ×${A.scale.toFixed(2)} to this league's scoring` : ''}. Bye weeks and injuries count.`));
 
   const score = el('div', 'mu-score');
-  sides.forEach(([t, , sofar, pts, win], i) => {
+  sides.forEach(([t, , sofar, pts, win, bestWin, bestPts], i) => {
     const side = el('div', 'mu-side' + (i ? ' right' : ''));
     const name = el('div', 'mu-name'); name.appendChild(teamLink(t));
     if (t.id === me.id) name.appendChild(el('span', 'badge', 'You'));
@@ -4114,10 +4185,15 @@ function renderMatchupTab(ctx, box) {
     side.appendChild(el('div', 'mu-pts', fmt(pts)));
     side.appendChild(el('div', 'desc', live ? `${fmt(sofar)} so far · projected final` : 'projected'));
     side.appendChild(el('div', 'mu-win ' + (win >= 0.5 ? 'good' : 'bad'), `${winPct(win)} to win`));
+    if (bestWin != null) {
+      side.appendChild(el('div', 'mu-best', `${winPct(bestWin)} with best lineups`));
+      side.appendChild(el('div', 'desc', `${fmt(bestPts)} projected`));
+    }
     score.appendChild(side);
     if (!i) score.appendChild(el('div', 'mu-vs', 'vs'));
   });
   s.appendChild(score);
+  if (o.best) s.appendChild(el('p', 'note', 'Best lineups: the win chances if both teams start their highest-projected players from here. Players whose game has started are locked, as in your league\'s app: a starter stays in his slot and a bench player can\'t come in.'));
   const bar = el('div', 'mu-bar');
   const fill = el('span'); fill.style.width = `${Math.round(100 * sides[0][4])}%`;
   bar.appendChild(fill);
@@ -6233,20 +6309,15 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) naviga
 
 (function init() {
   const when = new Date(D.generated);
-  document.getElementById('sub').textContent = NBA
-    ? `Average of expert, projection and form rankings · ${D.season_label} season · Week ${D.week}`
-    : `Average of expert and market rankings · Season ${D.season} · upcoming week ${D.week}`;
-  if (NBA) {
-    document.getElementById('title').replaceChildren(document.createTextNode('Fantasy basketball '), el('span', '', '· Points'));
-    document.title = 'Fantasy Basketball';
-  }
-  const sport = document.getElementById('sport');
-  [['football', '🏈 Football'], ['basketball', '🏀 Basketball']].forEach(([k, label]) => {
-    const a = el('a', '', label);
-    a.href = (D.links || {})[k] || '#';
-    if ((D.sport || 'football') === k) a.setAttribute('aria-current', 'page');
-    sport.appendChild(a);
-  });
+  if (NBA) document.title = 'Fantasy Basketball';
+  // The logo shows this page's sport and switches to the other one.
+  const sportBtn = document.getElementById('sportBtn');
+  const other = NBA ? 'football' : 'basketball';
+  sportBtn.href = (D.links || {})[other] || '#';
+  sportBtn.setAttribute('aria-label', `Switch to ${other}`);
+  sportBtn.title = `Switch to ${other}`;
+  document.getElementById('icon-football').style.display = NBA ? 'none' : '';   // SVG ignores the hidden property
+  document.getElementById('icon-basketball').style.display = NBA ? '' : 'none';
   const banner = document.getElementById('banner');
   banner.hidden = !D.demo;
   if (D.demo) banner.textContent = 'Demo data: these are made-up players and a made-up league used to test the site, not real rankings.';
