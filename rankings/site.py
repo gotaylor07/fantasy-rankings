@@ -7,6 +7,39 @@ from pathlib import Path
 from .aggregate import ALIASES, SUFFIXES
 
 TEMPLATE_FILE = Path(__file__).resolve().parent / "template.html"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Copied next to every page: the service worker and home-screen icons (see static/make_icons.py).
+STATIC_FILES = ("sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png")
+APP_NAMES = {False: ("Fantasy Football Rankings", "Fantasy FB"), True: ("Fantasy Basketball Rankings", "Fantasy BB")}
+APP_BACKGROUND = "#0b1017"   # the dark theme's background, shown while the app opens
+
+
+def write_web_app(out_path: Path, basketball: bool) -> str:
+    """Write <page>.webmanifest and the shared web-app files next to the page; returns the manifest's name.
+
+    Each page has its own manifest, so football and basketball install as separate apps.
+    """
+    name, short = APP_NAMES[basketball]
+    manifest = {
+        "id": out_path.name,
+        "name": name,
+        "short_name": short,
+        "start_url": "./" if out_path.name == "index.html" else out_path.name,   # the front page is served as ./
+        "scope": "./",
+        "display": "standalone",
+        "background_color": APP_BACKGROUND,
+        "theme_color": APP_BACKGROUND,
+        "icons": [
+            {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+    }
+    manifest_path = out_path.with_name(out_path.stem + ".webmanifest")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    for f in STATIC_FILES:
+        (out_path.parent / f).write_bytes((STATIC_DIR / f).read_bytes())
+    return manifest_path.name
 
 
 def render(data: dict, out_path: Path, history: dict | None = None) -> Path:
@@ -21,7 +54,9 @@ def render(data: dict, out_path: Path, history: dict | None = None) -> Path:
     payload = json.dumps(page_data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     template = TEMPLATE_FILE.read_text(encoding="utf-8")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(template.replace("__DATA__", payload), encoding="utf-8")
+    manifest = write_web_app(out_path, data.get("sport") == "basketball")
+    page = template.replace("__MANIFEST__", manifest).replace("__APP_TITLE__", APP_NAMES[data.get("sport") == "basketball"][1])
+    out_path.write_text(page.replace("__DATA__", payload), encoding="utf-8")
     if history is not None:
         js = json.dumps(history, ensure_ascii=False, separators=(",", ":"))
         history_path.write_text(f"window.PLAYER_HISTORY = {js};\n", encoding="utf-8")

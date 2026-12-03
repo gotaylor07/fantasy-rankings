@@ -132,6 +132,16 @@ The power score compares your lineup's projected points per week with the best a
 
 Five players, one at a time, drawn from the top 150 on the rest-of-season board (football skips kickers and defenses; players with no college on file are left out). You see the face, position and team, and answer three questions: name and college (both boxes suggest matches as you type: "cle" shows Clemson; arrow keys and Enter pick one) and decade drafted (a dropdown). Each player's answers are revealed before the next. The score is correct answers out of 15. "Decade drafted" is the decade of the player's rookie season, worked out from Sleeper's years of experience: the draft year for drafted players, the year an undrafted player entered the league.
 
+## Install as an app
+
+Both pages can be installed to a phone's home screen or a computer's dock, and open in their own window like an app. Football and basketball install as separate apps.
+
+- **iPhone / iPad (Safari):** Share → **Add to Home Screen**.
+- **Android (Chrome):** menu → **Install app** (or **Add to Home screen**).
+- **Computer (Chrome or Edge):** the install icon at the right of the address bar, or menu → **Install**.
+
+The installed app always loads the latest update when online. Offline, it opens the last copy it loaded (live scores, leagues and player photos need a connection). Each build writes `<page>.webmanifest` and copies the service worker (`sw.js`) and icons from `rankings/static/` into `site/`. To change the icon, edit and run `rankings/static/make_icons.py`. Installing only works from the hosted site, not from a page opened straight from disk.
+
 ## Settings
 
 The gear at the top right sets the theme (dark or light) and the accent color (blue, red, green, orange, purple or yellow). The choice is saved in your browser and applies to both pages; until you pick a theme, the site follows your device's light/dark setting.

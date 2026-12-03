@@ -8,6 +8,7 @@ Static fantasy football (full PPR) and basketball (points) site. `update.py` scr
 - `rankings/sources.py`: one adapter per ranking source plus `source_registry`. If a source breaks, fix only its adapter here.
 - `rankings/aggregate.py`: rank averaging, `ALIASES` (name mismatches), `LIMITS` (players per position).
 - `rankings/template.html`: the whole front end (HTML/CSS/JS, ~6k lines): tabs, My league, trade assistant, Market, games, live slate. Most feature work happens here.
+- `rankings/static/`: installable-web-app files copied into `site/` by `site.render` (`sw.js`, icons). Icons are drawn by `make_icons.py` (pure Python; rerun after design changes). Each page also gets `<page>.webmanifest`.
 - `rankings/nba/`: basketball build (`build.py`, `run.py`, `demo.py`).
 - Other modules: `players.py` (bios, injuries, `chance_to_play`), `history.py` (past-season game logs), `leagues.py` (ESPN private leagues), `market.py` (daily value history), `picks.py` (draft pick values), `slate.py`, `depth.py`, `espn_login.py`.
 - `data/` (caches, market history) and `site/` (output) are gitignored and rebuilt. `leagues.json` holds ESPN login cookies: never commit or print it.
@@ -33,5 +34,5 @@ Each run prints `ok`/`FAIL` per source. A failed source is skipped and noted in 
 ## Known state (as of 2026-12-02)
 
 - KeepTradeCut was removed as a source (Dec 2026): its page stopped embedding player data and its player-pool endpoint returns 403 to scripts. Don't re-add it by mimicking a browser.
-- Not an installable web app yet (no manifest or service worker).
+- Installable web app (Dec 2026): network-first service worker, offline falls back to the last copy. Bump `CACHE` in `sw.js` if its caching changes.
 - Yahoo leagues were added then removed (3d3b9ec); the Claude-API trade assistant was replaced by an in-page one (8422c65). Don't reintroduce either without asking.

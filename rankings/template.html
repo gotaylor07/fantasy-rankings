@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fantasy Rankings</title>
+<link rel="manifest" href="__MANIFEST__">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#0b1017">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="__APP_TITLE__">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -26,6 +34,8 @@ window.applyPrefs = function (p) {
   r.setAttribute('data-theme', theme);
   r.style.setProperty('--accent', c[0]); r.style.setProperty('--accent-2', c[1]); r.style.setProperty('--accent-text', c[2]);
   r.style.colorScheme = theme;
+  var bar = document.querySelector('meta[name="theme-color"]');   // installed app's title bar follows the theme
+  if (bar) bar.setAttribute('content', theme === 'dark' ? '#0b1017' : '#eef2f8');
 };
 window.applyPrefs(window.getPrefs());
 </script>
@@ -6072,6 +6082,9 @@ document.getElementById('set-close').addEventListener('click', () => document.ge
 document.getElementById('settings').addEventListener('click', e => { if (e.target.id === 'settings') e.target.close(); });
 // Following the device setting: switch along with it until a theme is picked here.
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (!getPrefs().theme) savePrefs(getPrefs()); });
+
+// Installable web app: the service worker (sw.js) keeps the last copy for offline use. Not on file:// pages.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 (function init() {
   const when = new Date(D.generated);
