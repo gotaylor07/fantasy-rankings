@@ -1877,8 +1877,25 @@ function renderClaudeAccuracy(body) {
   renderClaudeLearning(body);
 }
 
+/** Each position's age curve, learned from history (rankings/claude/dynasty.py age_curves). */
+function renderClaudeCurves(body) {
+  const C = CL.curves;
+  if (!C || !Object.keys(C).length) return;
+  const ages = [22, 24, 26, 28, 30, 32, 34, 36];
+  const c = el('div', 'card');
+  c.appendChild(el('h3', '', 'How players age'));
+  c.appendChild(el('p', 'note', 'Scoring at each age as a % of the position\'s peak, from every player\'s change from one season to the next since 2012. The dynasty projections use these curves, and learn from history how closely players like each one follow them.'));
+  const rows = ['QB', 'RB', 'WR', 'TE'].filter(p => C[p]).map(p => ({p, c: C[p]}));
+  c.appendChild(clTable([['Age', 'l'], ...ages.map(a => [String(a), ''])], rows, r => {
+    const top = Math.max(...ages.map(a => r.c[a] || 0));
+    return [td(posLabel(r.p), 'l'), ...ages.map(a => td(String(r.c[a]), r.c[a] === top ? 'cl-win good' : 'muted'))];
+  }));
+  body.appendChild(c);
+}
+
 /** What the weekly self-tuning has settled on and changed (rankings/claude/tuning.py). */
 function renderClaudeLearning(body) {
+  renderClaudeCurves(body);
   const T = CL.tuning;
   if (!T) return;
   const c = el('div', 'card');

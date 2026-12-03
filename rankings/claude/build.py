@@ -8,6 +8,7 @@ score of which one was more accurate each week.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections import defaultdict
@@ -425,11 +426,18 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "Players who haven't played an NFL game yet aren't ranked."},
         "accuracy": accuracy,
         "backtest": holdout,
+        "curves": {pos: _curve_pct(c) for pos, c in dyn_models.get("curves", {}).items()},
         "tuning": {"positions": cfgs, "decay": settings["decay"], "scores": settings.get("scores", {}),
                    "through": settings.get("tuned_through"), "log": settings.get("log", [])[-12:]},
         "model": {"seasons": [min(data), season], "games": sum(len(v) for v in data.values()),
                   "weights": {pos: models[pos].weights(feature_names(pos, cfgs[pos])) for pos in POSITIONS}},
     }
+
+
+def _curve_pct(c: dict) -> dict:
+    """An age curve as % of its peak, ages 21-37."""
+    peak = max(c[a] for a in range(21, 38))
+    return {a: round(100 * math.exp(c[a] - peak)) for a in range(21, 38)}
 
 
 def backtest(index, season, week, cfgs):
