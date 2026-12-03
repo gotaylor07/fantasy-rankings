@@ -199,7 +199,7 @@ def run_football(args, today: date) -> int:
     if not args.demo:
         try:
             from rankings.claude import build as claude_build
-            claude_data = claude_build.build(season, week, player_data, meta or {}, slate_data, types)
+            claude_data = claude_build.build(season, week, player_data, meta or {}, slate_data, types, depth_data)
             sizes = {k: sum(len(v) for v in claude_data[k]["rankings"].values()) for k in ("week", "ros", "dynasty")}
             print(f"  ok   claude   rankings      {sizes['week']} week, {sizes['ros']} rest of season, {sizes['dynasty']} dynasty; "
                   f"{claude_data['model']['games']} games in the database")

@@ -1772,9 +1772,9 @@ function renderClaude() {
       td(r.ppg.toFixed(1)), clConsensus(r),
     ]));
   } else {
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', ''], ['Availability', ''], ['Consensus', '']], rows, r => [
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', ''], ['Availability', ''], ['QB next season', 'l'], ['Consensus', '']], rows, r => [
       td(r.rank, 'rank'), clName(r, null), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
-      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), clConsensus(r),
+      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted'), clConsensus(r),
     ]));
   }
   const m = CL.model || {};

@@ -26,6 +26,10 @@ BOARDS_DIR = DB.ROOT / "data" / "claude" / "boards"
 NO_PLAY = {"Out", "IR", "PUP", "Sus", "NA"}
 STATUS_PLAY = {"Doubtful": 0.2, "Questionable": 0.75}
 ESPN_ABBR = {"WSH": "WAS", "JAC": "JAX"}
+# Scoring change per 1.0 adjusted yard per attempt of QB quality, measured from history: the same player in the same
+# season with two different starting QBs, and games right after a QB change (see README).
+QB_EFFECT = {"WR": 0.075, "TE": 0.08, "RB": 0.04}
+QB_LIMIT = 0.25   # never move a projection more than 25% for the QB
 
 
 def _date(s):
@@ -125,7 +129,108 @@ def _play_chance(p, week, first_week, ret_week, base):
     return base
 
 
-def _notes(f, pos, implied):
+def _out_for_season(p, index, sid, season, week):
+    """On IR with no return date and no game in his team's last four: treat as out for the season."""
+    if p.get("i") not in ("IR", "PUP") or (p.get("inj") or {}).get("ret"):
+        return False
+    team_recent = [g for g in index.team_games.get(p.get("t"), []) if g[0] == season][-4:]
+    mine = {(g[0], g[1]) for g in index.games.get(sid, [])}
+    return len(team_recent) >= 4 and not any(g in mine for g in team_recent)
+
+
+class QBSituation:
+    """Who is expected to start at QB for each team, week by week, and how good he is.
+
+    The team's main QB is the one who started its first game this season, unless he was benched (healthy but not
+    starting) or traded. If he's hurt, the main QB is the better of him and whoever is starting now, since teams go
+    back to the better QB. The main QB starts every
+    week he's available (the injury report now, his expected return date after); while he's out, the QB who
+    started the team's last game does, or else the next healthy QB on ESPN's depth chart. Next season, the main
+    QB is assumed to be back.
+    """
+
+    def __init__(self, P, index, season, week, games, depth, espn_ids):
+        self.index, self.season, self.week = index, season, week
+        self.by_team = {}
+        roster = defaultdict(list)
+        for sid, p in P.items():
+            if p.get("p") == "QB" and p.get("t"):
+                roster[p["t"]].append(sid)
+        starts = defaultdict(int)
+        for (s, w, t), q in index.starter.items():
+            if s == season:
+                starts[(q, t)] += 1
+        for team, qbs in roster.items():
+            tg = {w: g for w, g in (games.get(team) or {}).items() if week <= int(w) <= LAST_FANTASY_WEEK}
+            order = []
+            for grp in depth.get(team, []):
+                for label, people in grp.get("pos", []):
+                    if label == "QB":
+                        order += [espn_ids.get(str(e)) for _, e, _ in people]
+            order = [s for s in order if s in qbs]
+            season_games = [g for g in index.team_games.get(team, []) if g[0] == season]
+            opener = index.starter.get((season, season_games[0][1], team)) if season_games else None
+            last_starter = index.starter.get((season, season_games[-1][1], team)) if season_games else None
+            hurt = opener in qbs and (P[opener].get("i") in NO_PLAY or P[opener].get("i") in STATUS_PLAY)
+            if opener in qbs and opener == last_starter:
+                main = opener
+            elif hurt:
+                pair = [q for q in (opener, last_starter) if q in qbs]
+                main = max(pair, key=lambda q: index.qb_quality(q, season, week))
+            elif last_starter in qbs:
+                main = last_starter                    # the opener was benched or traded
+            else:
+                main = max(qbs, key=lambda q: (starts[(q, team)], -order.index(q) if q in order else -99))
+            avail = {}
+            for q in qbs:
+                p = P[q]
+                out_season = _out_for_season(p, index, q, season, week)
+                ret = _return_week(p, tg) if p.get("i") in NO_PLAY else None
+                avail[q] = (out_season, ret)
+            self.by_team[team] = {"main": main, "order": order, "last": last_starter, "avail": avail, "P": P}
+
+    def _available(self, team, q, w):
+        out_season, ret = self.by_team[team]["avail"][q]
+        p = self.by_team[team]["P"][q]
+        if out_season:
+            return False
+        if ret:
+            return w >= ret
+        if w == self.week:
+            play = (p.get("inj") or {}).get("play")
+            return (play if play is not None else (0 if p.get("i") in NO_PLAY else 100)) >= 50
+        if p.get("i") in ("IR", "PUP"):
+            return w >= self.week + 4
+        return True
+
+    def starter(self, team, w):
+        t = self.by_team.get(team)
+        if not t:
+            return None
+        if self._available(team, t["main"], w):
+            return t["main"]
+        for q in ([t["last"]] if t["last"] else []) + t["order"] + list(t["avail"]):
+            if q in t["avail"] and q != t["main"] and self._available(team, q, w):
+                return q
+        return None
+
+    def quality(self, q):
+        return self.index.qb_quality(q, self.season, self.week) if q else None
+
+    def next_season(self, team):
+        """The QB expected to start next season: the team's main QB if he's still on the roster."""
+        t = self.by_team.get(team)
+        return t["main"] if t else None
+
+
+def _qb_adjust(pos, f, qb_q):
+    """Multiplier for the QB he'll have compared with the QBs he's had (only for RB, WR, TE)."""
+    if pos not in QB_EFFECT or qb_q is None:
+        return 1.0
+    return max(1 - QB_LIMIT, min(1 + QB_LIMIT, 1 + QB_EFFECT[pos] * (qb_q - f["qb_hist"])))
+
+
+def _notes(f, pos, implied, qb_note=None):
     out = []
     if pos in SKILL:
         out.append(f"Snaps {round(100 * f['snap'])}%")
@@ -138,6 +243,8 @@ def _notes(f, pos, implied):
         out.append(f"Opponent allows {'+' if d > 0 else ''}{d}% to {pos if pos != 'DEF' else 'defenses'}")
     if implied is not None:
         out.append(f"{'Opponent' if pos == 'DEF' else 'Team'} expected to score {implied:.1f}")
+    if qb_note:
+        out.append(qb_note)
     return out
 
 
@@ -151,7 +258,7 @@ def _consensus(types: dict, kind: str) -> dict:
     return out
 
 
-def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, types: dict) -> dict:
+def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, types: dict, depth: dict | None = None) -> dict:
     P = player_data.get("players") or {}
     games = player_data.get("games") or {}
     data = DB.load(season, week)
@@ -164,6 +271,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
     implied = implied_totals(slate, games, week)
 
     dyn_models = DY.train(index, lines, years_exp, season)
+    dyn_lines = lines
+    qbs = QBSituation(P, index, season, week, games, depth or {}, player_data.get("espn_ids") or {})
     cons_w, cons_r = _consensus(types, "week"), _consensus(types, "ros")
     week_rows, ros_rows, dyn_rows = defaultdict(list), defaultdict(list), defaultdict(list)
     for sid, p in P.items():
@@ -181,42 +290,49 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         for w in sorted(tgames, key=int):
             opp, day = tgames[w][0], _date(tgames[w][1]) or date(season, 10, 1)
             imp = implied.get(team) if int(w) == week and pos != "DEF" else (implied.get(opp) if int(w) == week else None)
-            f = index.features(sid, pos, season, int(w), team, opp, day, team_pts_override=imp)
+            qb = qbs.starter(team, int(w))
+            f = index.features(sid, pos, season, int(w), team, opp, day, team_pts_override=imp, qb_now=qbs.quality(qb))
             if f is None:
                 break
-            proj = max(0.0, models[pos].predict(vector(f)))
-            chance = _play_chance(p, int(w), week, ret_week, base)
+            proj = max(0.0, models[pos].predict(vector(f))) * _qb_adjust(pos, f, qbs.quality(qb))
+            chance = 0.0 if _out_for_season(p, index, sid, season, week) else _play_chance(p, int(w), week, ret_week, base)
+            if pos == "QB" and qb and qb != sid:   # a QB only scores in the weeks he's expected to start
+                chance = 0.0
             ros_total += proj * chance
             ros_games += chance
             if int(w) == week:
-                f_week = (f, proj, chance, imp)
+                f_week = (f, proj, chance, imp, qb)
         if f_week and f_week[2] > 0:
-            f, proj, chance, imp = f_week
+            f, proj, chance, imp, qb = f_week
             lo, hi = spread[pos]
+            adj = _qb_adjust(pos, f, qbs.quality(qb))
+            qb_note = f"QB {P[qb]['n']}: {'+' if adj > 1 else ''}{round(100 * (adj - 1))}%" if qb and abs(adj - 1) >= 0.03 else None
             week_rows[pos].append({
                 "sid": sid, "name": p.get("n"), "team": team, "proj": round(proj * chance, 1),
                 "lo": round(proj * lo, 1), "hi": round(proj * hi, 1), "play": round(100 * chance) if chance < 1 else None,
-                "notes": _notes(f, pos, imp), "cons": cons_w.get(sid)})
+                "notes": _notes(f, pos, imp, qb_note), "cons": cons_w.get(sid)})
         if ros_total > 0:
             ros_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "proj": round(ros_total, 1),
                                   "games": round(ros_games, 1), "ppg": round(ros_total / ros_games, 1) if ros_games else 0,
                                   "cons": cons_r.get(sid)})
-        if pos in SKILL and lines.get(sid):
-            L = lines[sid]
+        if pos in SKILL and dyn_lines.get(sid):
+            L = dyn_lines[sid]
             last = max(L)
             team_games = len([g for g in index.team_games.get(team, []) if g[0] == last]) or (DB.weeks_in(last) - 1)
             exp = years_exp.get(sid)
-            f = DY.state(index, lines, sid, last, team_games if last == season else DB.weeks_in(last) - 1,
+            f = DY.state(index, dyn_lines, dyn_models["bars"], sid, last, team_games if last == season else DB.weeks_in(last) - 1,
                          exp - (season - last) if isinstance(exp, int) else None, date(season + 1, 9, 1) if last == season else date(season, 9, 1))
             if last < season:   # missed this whole season so far
                 f["avail"] = 0.0
                 f["avail3"] = (2 * f["avail3"]) / 3
-            path = DY.project(dyn_models, pos, f)
+            nq = qbs.next_season(team) if pos != "QB" else None
+            path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
             val = DY.value(path) + ros_total
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]), "next": round(17 * path[0][1] * path[0][2]),
-                                  "path": [round(17 * ppg * g) for k, ppg, g in path], "cons": None})
+                                  "path": [round(17 * ppg * g) for k, ppg, g in path], "cons": None,
+                                  "qb": P[nq]["n"] if nq and nq in P else None})
 
     cons_d = _consensus(types, "dynasty")
     out = {}
@@ -237,13 +353,17 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
     return {
         "week": {"tab": f"Week {week}", "rankings": out["week"],
                  "description": f"Projected full-PPR points for Week {week}, from each player's recent usage and production, "
-                                "his team's scoring, the opponent's defense against the position and the betting lines."},
+                                "his team's scoring, the opponent's defense against the position, the betting lines and the QB "
+                                "expected to start compared with the QBs he's played with."},
         "ros": {"tab": "Rest of season", "rankings": out["ros"],
                 "description": f"Projected full-PPR points from Week {week} through Week {LAST_FANTASY_WEEK}: every remaining game "
-                               "against its opponent, times the chance he plays (injury report now, injury history after)."},
+                               "against its opponent with the QB expected to start that week (an injured starter counts again "
+                               "from his expected return), times the chance he plays (injury report now, injury history after)."},
         "dynasty": {"tab": "Dynasty", "rankings": out["dynasty"],
                     "description": "Expected full-PPR points over the next five seasons (each later season counts for less), "
-                                   "from production, usage, age and injury history. Players who haven't played an NFL game yet aren't ranked."},
+                                   "from production with his QB's effect taken out, usage, age and injury history, learned from how "
+                                   "players really aged since 2012, then adjusted for the QB he's expected to have. "
+                                   "Players who haven't played an NFL game yet aren't ranked."},
         "accuracy": accuracy,
         "backtest": holdout,
         "model": {"seasons": [min(data), season], "games": sum(len(v) for v in data.values()),

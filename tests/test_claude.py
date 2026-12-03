@@ -43,5 +43,20 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(build._play_chance({"inj": {"play": 40}}, 13, 13, None, 0.9), 0.4)
 
 
+class QBTests(unittest.TestCase):
+    def test_qb_adjustment_both_ways_and_capped(self):
+        f = {"qb_hist": -1.0}
+        self.assertAlmostEqual(build._qb_adjust("WR", f, 0.0), 1 + build.QB_EFFECT["WR"])       # backup -> average QB
+        self.assertAlmostEqual(build._qb_adjust("WR", f, -2.0), 1 - build.QB_EFFECT["WR"])      # downgrade
+        self.assertEqual(build._qb_adjust("WR", f, 9.0), 1 + build.QB_LIMIT)
+        self.assertEqual(build._qb_adjust("QB", f, 2.0), 1.0)
+
+    def test_dynasty_production_is_qb_neutral(self):
+        from rankings.claude import dynasty
+        self.assertGreater(dynasty.qb_factor("WR", 1.0), 1.0)
+        self.assertLess(dynasty.qb_factor("WR", -1.0), 1.0)
+        self.assertEqual(dynasty.qb_factor("QB", -1.0), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

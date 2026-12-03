@@ -23,6 +23,11 @@ FEATURES = [
     "pts", "prev_ppg", "snap", "tgt", "tgt_sh", "rush", "rush_sh", "air_sh", "rz", "pass_att", "yds", "tds",
     "team_pts", "opp_ratio", "pts_x_opp", "pts_x_team", "games", "age", "pts3", "snap3", "touch3",
 ]
+# Also computed for every game but applied separately (build.QB_EFFECT), because QB changes are too rare for
+# the regression to weigh them properly: qb_hist (QB quality he's had), qb_now (the QB he'll have), qb_change.
+QB_WINDOW = 32        # a QB's quality is judged on his last 32 games...
+QB_PRIOR_ATT = 200    # ...plus 200 attempts at the level of an unproven QB, so a few games can't swing it far
+QB_PRIOR_LEVEL = -1.0 # unproven QBs (backups, rookies) have historically passed about this far below league average
 
 
 def _f(row, col):
@@ -72,6 +77,46 @@ class Index:
                 cnt[(s, pos)] += 1
         self.league_allow = {k: tot[k] / cnt[k] for k in tot if cnt.get(k)}
         self.seasons = sorted(db)
+        # Starting QB of each team-game (most pass attempts) and each QB's game-by-game passing value.
+        starter = {}
+        qb_rate = defaultdict(lambda: [0.0, 0.0])
+        for s_ in sorted(db):
+            for r in db[s_]:
+                if r[C["pos"]] != "QB" or not _f(r, "pass_att"):
+                    continue
+                key = (s_, r[C["week"]], r[C["team"]])
+                if key not in starter or _f(r, "pass_att") > starter[key][1]:
+                    starter[key] = (r[C["pid"]], _f(r, "pass_att"))
+                qb_rate[s_][0] += _qb_value(r)
+                qb_rate[s_][1] += _f(r, "pass_att")
+        self.starter = {k: v[0] for k, v in starter.items()}
+        self.league_qb = {k: v[0] / v[1] for k, v in qb_rate.items() if v[1]}
+        self._qbq = {}
+
+    # ------------------------------------------------------------------ quarterbacks
+
+    def qb_quality(self, pid, s, w):
+        """Adjusted yards per pass attempt over the QB's last QB_WINDOW games before (s, w), pulled toward league average."""
+        if not pid:
+            return None
+        key = (pid, s, w)
+        if key in self._qbq:
+            return self._qbq[key]
+        games = self.games.get(pid, [])
+        i = bisect_left(self.game_keys.get(pid, []), (s, w))
+        val = att = 0.0
+        for gs, gw, r in games[max(0, i - QB_WINDOW):i]:
+            val += _qb_value(r)
+            att += _f(r, "pass_att")
+        lg = self.league_qb.get(s) or self.league_qb.get(s - 1) or 6.0
+        q = (val + QB_PRIOR_ATT * (lg + QB_PRIOR_LEVEL)) / (att + QB_PRIOR_ATT) - lg   # 0 = league average
+        self._qbq[key] = q
+        return q
+
+    def game_qb(self, s, w, team):
+        """Quality of the QB who started this team-game (as known before it), or None."""
+        pid = self.starter.get((s, w, team))
+        return self.qb_quality(pid, s, w) if pid else None
 
     # ------------------------------------------------------------------ team context
 
@@ -121,7 +166,7 @@ class Index:
         except ValueError:
             return None
 
-    def features(self, pid, pos, s, w, team, opp, on: date, team_pts_override=None):
+    def features(self, pid, pos, s, w, team, opp, on: date, team_pts_override=None, qb_now=None):
         """Feature dict for pid's game in season s, week w (using only earlier games), or None if no history."""
         games = self.games.get(pid, [])
         i = bisect_left(self.game_keys.get(pid, []), (s, w))
@@ -130,6 +175,7 @@ class Index:
             return None
         acc = defaultdict(float)
         den = 0.0
+        qb_num = qb_den = 0.0
         for k, (gs, gw, r) in enumerate(reversed(hist)):
             wt = DECAY ** k * (PRIOR_SEASON if gs != s else 1)
             den += wt
@@ -146,6 +192,10 @@ class Index:
             acc["pass_att"] += wt * _f(r, "pass_att")
             acc["yds"] += wt * (_f(r, "pass_yd") / 4 + _f(r, "rush_yd") + _f(r, "rec_yd"))
             acc["tds"] += wt * (_f(r, "pass_td") / 2 + _f(r, "rush_td") + _f(r, "rec_td"))
+            q = self.game_qb(gs, gw, r[C["team"]])
+            if q is not None:
+                qb_num += wt * q
+                qb_den += wt
         f = {k: v / den for k, v in acc.items()}
         # Last three games, for role changes the longer average is slow to see.
         last = [r for gs, gw, r in hist[-3:]]
@@ -162,6 +212,12 @@ class Index:
         f["pts_x_team"] = f["pts"] * (tp / 21.5 - 1)
         a = self.age(pid, on)
         f["age"] = a if a is not None else 26.5
+        # The QB he's had vs the QB he'll have: for a QB himself both are his own play.
+        f["qb_hist"] = qb_num / qb_den if qb_den else 0.0
+        if qb_now is None:
+            qb_now = self.game_qb(s, w, team)   # training: whoever actually started
+        f["qb_now"] = qb_now if qb_now is not None else f["qb_hist"]
+        f["qb_change"] = f["qb_now"] - f["qb_hist"]
         return f
 
     def training_rows(self, positions, seasons):
@@ -179,6 +235,11 @@ class Index:
                 if f is not None:
                     out.append((pos, s, w, pid, f, r[C["pts"]]))
         return out
+
+
+def _qb_value(r):
+    """Adjusted passing yards: yards + 20 per TD - 45 per interception (per attempt, this is ANY/A without sacks)."""
+    return _f(r, "pass_yd") + 20 * _f(r, "pass_td") - 45 * _f(r, "pass_int")
 
 
 def _day(row, season):
