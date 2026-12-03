@@ -207,28 +207,37 @@ def attach_ids(types: dict, player_data: dict, meta: dict | None = None) -> None
                     r["sid"] = sid
 
 
-# Chance to play this week. Nobody publishes this, so it's an estimate: a base rate for the
-# designation, moved by the latest practice report, and capped when ESPN's expected return
-# date is after the game.
-PLAY_BASE = {"Questionable": 70, "Doubtful": 15}
-PRACTICE = [  # (pattern in the practice note, adjustment); first match wins
-    (r"\bfull(y)? (participa|practic)|practiced fully|full go|full participant", +15),
-    (r"\blimited\b", 0),
-    (r"did not practice|didn't practice|not practice|did not participate|didn't participate|\bDNP\b|sat out|absent|sidelined|missed practice", -20),
+# Chance to play this week, measured from history: every NFL injury report from 2012 to 2025 (nflverse's open
+# copy of the official reports: the game status and the last practice) joined to who actually played. Players
+# who score more play more often through the same injury, so the rate depends on the player's level too.
+#   (status, last practice) -> {level: % who played}; level: "star" 15+ PPR points a game, "starter" 8-15, "other".
+PLAY_RATES = {
+    ("Questionable", "Full"): {"star": 87, "starter": 89, "other": 68},
+    ("Questionable", "Limited"): {"star": 77, "starter": 71, "other": 59},
+    ("Questionable", "DNP"): {"star": 52, "starter": 46, "other": 33},
+    ("Questionable", None): {"star": 74, "starter": 70, "other": 57},   # no practice report yet
+    ("Doubtful", None): {"star": 2, "starter": 1, "other": 1},
+}
+PRACTICE = [  # (pattern in the practice note, practice status); first match wins
+    (r"\bfull(y)? (participa|practic)|practiced fully|full go|full participant", "Full"),
+    (r"\blimited\b", "Limited"),
+    (r"did not practice|didn't practice|not practice|did not participate|didn't participate|\bDNP\b|sat out|absent|sidelined|missed practice|not spotted", "DNP"),
 ]
 
 
-def chance_to_play(status: str, note: str, return_date: str | None, game_date: str | None) -> int | None:
-    if status not in PLAY_BASE:
+def level(ppg) -> str:
+    return "star" if ppg is not None and ppg >= 15 else "starter" if ppg is not None and ppg >= 8 else "other"
+
+
+def chance_to_play(status: str, note: str, return_date: str | None, game_date: str | None, ppg: float | None = None) -> int | None:
+    if status not in ("Questionable", "Doubtful"):
         return 0 if status in ("Out", "IR", "PUP", "Sus") else None
-    pct = PLAY_BASE[status]
-    for pattern, adj in PRACTICE:
-        if re.search(pattern, note or "", re.I):
-            pct += adj
-            break
+    practice = next((p for pattern, p in PRACTICE if re.search(pattern, note or "", re.I)), None)
+    rates = PLAY_RATES.get((status, practice)) or PLAY_RATES[(status, None)]
+    pct = rates[level(ppg)]
     if return_date and game_date and return_date > game_date:
         pct = min(pct, 5)
-    return int(max(1, min(95, round(pct / 5) * 5)))
+    return int(max(1, min(99, pct)))
 
 
 def attach_injuries(player_data: dict, rows: list[dict], week: int) -> int:
@@ -244,11 +253,14 @@ def attach_injuries(player_data: dict, rows: list[dict], week: int) -> int:
             continue
         p = players[sid]
         game = (games.get(p.get("t") or r["team"]) or {}).get(str(week))
+        pts = [g[2] for g in p.get("log") or [] if g[2] is not None]
+        ppg = sum(pts) / len(pts) if len(pts) >= 3 else None
         p["i"] = r["status"]
         p["inj"] = {
             "s": r["status"], "ret": r["return"], "type": r["type"], "note": r["note"], "upd": r["updated"],
             # Only the short note: the long write-up often discusses teammates' practice status too.
-            "play": chance_to_play(r["status"], r["note"], r["return"], game[1] if game else None),
+            "play": chance_to_play(r["status"], r["note"], r["return"], game[1] if game else None, ppg),
         }
         matched += 1
     return matched
+

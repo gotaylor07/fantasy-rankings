@@ -76,5 +76,27 @@ class ScheduleTests(unittest.TestCase):
             self.assertTrue(set(names) & {"opp_def", "opp_ratio"})
 
 
+class InjuryTests(unittest.TestCase):
+    def test_play_chance_from_history(self):
+        from rankings.players import chance_to_play
+        note = "Burrow (ankle) was listed as a limited participant on Wednesday's practice report."
+        self.assertEqual(chance_to_play("Questionable", note, None, None, 25.0), 77)   # star, limited
+        self.assertEqual(chance_to_play("Questionable", note, None, None, 5.0), 59)    # depth player, limited
+        self.assertEqual(chance_to_play("Questionable", "did not practice", None, None, 25.0), 52)
+        self.assertEqual(chance_to_play("Doubtful", "", None, None, 25.0), 2)
+        self.assertEqual(chance_to_play("Questionable", note, "2026-12-20", "2026-12-07", 25.0), 5)   # back after the game
+
+    def test_team_qb_start_chances_add_up(self):
+        class Idx:
+            starter, team_games, games = {}, {}, {}
+            def qb_quality(self, *a):
+                return 0.0
+        P = {"a": {"p": "QB", "t": "CIN", "n": "A", "i": "Questionable", "inj": {"play": 77}},
+             "b": {"p": "QB", "t": "CIN", "n": "B"}}
+        build.QBSituation(P, Idx(), 2026, 13, {"CIN": {"13": ["PIT", "2026-12-07"]}}, {}, {})
+        self.assertEqual(P["a"]["qbs"] + P["b"]["qbs"], 100)
+        self.assertGreater(P["a"]["qbs"], P["b"]["qbs"])
+
+
 if __name__ == "__main__":
     unittest.main()

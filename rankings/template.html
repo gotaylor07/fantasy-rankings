@@ -815,16 +815,24 @@ function injuryDetail(sid, status) {
 }
 
 function injuryBadge(status, sid) {
+  const qbs = sid && P[sid] && P[sid].qbs != null ? P[sid].qbs : null;   // QBs: chance to start (a team's add up to 100%)
+  if (!status && qbs != null && qbs >= 5 && qbs < 100) {
+    const b = el('span', 'badge warn', `${qbs}% to start`);
+    b.title = `Estimated ${qbs}% chance to start in Week ${D.week}: the QBs ahead of him on the depth chart may not play.`;
+    return b;
+  }
   if (!status) return null;
   const s = String(status);
   const short = {Questionable: 'Q', Doubtful: 'D', Out: 'Out', IR: 'IR', PUP: 'PUP', Sus: 'SUS', NA: 'NA', DTD: 'DTD', Probable: 'P'}[s] || s;
   const d = injuryDetail(sid, s);
   let text = short;
-  if (d && d.play != null && ['Questionable', 'Doubtful', 'DTD', 'Probable'].includes(s)) text += ` · ${d.play}%`;
+  if (qbs != null && ['Questionable', 'Doubtful'].includes(s)) text += ` · ${qbs}% to start`;
+  else if (d && d.play != null && ['Questionable', 'Doubtful', 'DTD', 'Probable'].includes(s)) text += ` · ${d.play}%`;
   else if (d && d.ret && shortDate(d.ret)) text += ` · back ${shortDate(d.ret)}`;
   const b = el('span', 'badge ' + (s === 'Questionable' ? 'warn' : 'bad'), text);
   const tip = [s + (d && d.type ? ` (${d.type})` : '')];
-  if (d && d.play != null) tip.push(`Estimated ${d.play}% chance to play ${NBA ? 'in the next game' : `in Week ${D.week}`}`);
+  if (d && d.play != null) tip.push(`Estimated ${d.play}% chance to play ${NBA ? 'in the next game' : `in Week ${D.week}`}${NBA ? '' : ' (how often players with this status and practice report have played since 2012)'}`);
+  if (qbs != null) tip.push(`${qbs}% chance to start: his team's QBs add up to 100%`);
   if (d && d.ret) tip.push(`Expected return: ${shortDate(d.ret)}`);
   if (d && d.note) tip.push(d.note);
   b.title = tip.join('\n');
@@ -1802,7 +1810,8 @@ function renderClaude() {
   const rows = (T.rankings[clPos] || []).filter(r => r.name.toLowerCase().includes(clQuery));
   if (clKind === 'week') {
     body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj', ''], ['Likely range', '', 'Range'], ['Consensus', '', 'Cons.'], ['Why', 'l m-hide']], rows, r => {
-      const why = [r.play != null ? `${r.play}% to play` : null, ...(r.notes || [])].filter(Boolean).join(' · ');
+      const odds = r.play == null ? null : `${r.play}% to ${r.start ? 'start' : 'play'}${r.play >= 50 ? ' (projection if he does)' : ''}`;
+      const why = [odds, ...(r.notes || [])].filter(Boolean).join(' · ');
       return [
         td(r.rank, 'rank'), clName(r, weekOpponents(r.sid && P[r.sid] ? P[r.sid].t : r.team), why),
         td(r.proj.toFixed(1), 'avg'), td(`${r.lo.toFixed(1)}–${r.hi.toFixed(1)}`, 'muted'), clConsensus(r),

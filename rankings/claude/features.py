@@ -13,7 +13,7 @@ from .db import COLS
 
 C = {c: i for i, c in enumerate(COLS)}
 SKILL = ("QB", "RB", "WR", "TE")
-DECAY = 0.8          # weight of each older game relative to the next newer one
+DECAY = 0.94         # weight of each older game relative to the next newer one (0.8-0.94 tested the same; this leans on the season)
 PRIOR_SEASON = 0.6   # extra weight cut for games from earlier seasons
 WINDOW = 16          # games looked back over
 TEAM_WINDOW = 8

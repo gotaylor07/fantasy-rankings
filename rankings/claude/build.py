@@ -189,6 +189,31 @@ class QBSituation:
                 ret = _return_week(p, tg) if p.get("i") in NO_PLAY else None
                 avail[q] = (out_season, ret)
             self.by_team[team] = {"main": main, "order": order, "last": last_starter, "avail": avail, "P": P}
+            self._start_chances(team)
+
+    def _start_chances(self, team):
+        """This week's chance each QB starts, adding up to 100% for the team: the main QB if he plays, else the QB
+        who started last game if he plays, else the depth chart. Stored on the player as "qbs" (percent) for the
+        whole site when the starter isn't certain."""
+        t = self.by_team[team]
+        P = t["P"]
+        order = list(dict.fromkeys([t["main"]] + ([t["last"]] if t["last"] else []) + t["order"] + list(t["avail"])))
+        order = [q for q in order if q in t["avail"]]
+        left, chances = 1.0, {}
+        for q in order:
+            p = P[q]
+            out_season, ret = t["avail"][q]
+            play = (p.get("inj") or {}).get("play")
+            if out_season or (ret and ret > self.week):
+                play = 0
+            elif play is None:
+                play = 0 if p.get("i") in NO_PLAY else 100
+            chances[q] = left * play / 100
+            left -= chances[q]
+        t["chances"] = chances
+        if order and chances[order[0]] < 0.995:
+            for q, c in chances.items():   # starter uncertain: every QB on the team shows his chance
+                P[q]["qbs"] = int(round(100 * c))
 
     def _available(self, team, q, w):
         out_season, ret = self.by_team[team]["avail"][q]
@@ -310,8 +335,11 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                 break
             proj = max(0.0, models[pos].predict(vector(f, pos))) * _qb_adjust(pos, f, qbs.quality(qb))
             chance = 0.0 if _out_for_season(p, index, sid, season, week) else _play_chance(p, int(w), week, ret_week, base)
-            if pos == "QB" and qb and qb != sid:   # a QB only scores in the weeks he's expected to start
-                chance = 0.0
+            if pos == "QB":
+                if int(w) == week and p.get("qbs") is not None:
+                    chance = p["qbs"] / 100            # this week: chance to start (the team's QBs add up to 100%)
+                elif qb and qb != sid:                 # a QB only scores in the weeks he's expected to start
+                    chance = 0.0
             ros_total += proj * chance
             ros_games += chance
             if int(w) in PLAYOFF_WEEKS:
@@ -323,9 +351,13 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             lo, hi = spread[pos]
             adj = _qb_adjust(pos, f, qbs.quality(qb))
             qb_note = f"QB {P[qb]['n']}: {'+' if adj > 1 else ''}{round(100 * (adj - 1))}%" if qb and abs(adj - 1) >= 0.03 else None
+            # Ranked on his projection if he plays when he's more likely than not to, as lineups are set once his
+            # status is known; on expected points (projection x chance) when he probably won't.
             week_rows[pos].append({
-                "sid": sid, "name": p.get("n"), "team": team, "proj": round(proj * chance, 1),
+                "sid": sid, "name": p.get("n"), "team": team, "proj": round(proj if chance >= 0.5 else proj * chance, 1),
+                "exp": round(proj * chance, 1),
                 "lo": round(proj * lo, 1), "hi": round(proj * hi, 1), "play": round(100 * chance) if chance < 1 else None,
+                "start": pos == "QB" and p.get("qbs") is not None,
                 "notes": _notes(f, pos, imp, qb_note), "cons": cons_w.get(sid)})
         if ros_total > 0:
             ros_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "proj": round(ros_total, 1),
