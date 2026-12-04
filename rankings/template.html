@@ -2158,9 +2158,13 @@ function parseEspn(raw, myTeam) {
   };
 }
 
-async function getJSON(url) {
+/** Fetch JSON. live: for scores during games, skip every cache: the browser's own (some feeds let it show a stale
+ *  copy while it fetches a new one, which put live scores a refresh behind) and, for Sleeper, its CDN, which may hold
+ *  league scores for up to five minutes (a changing parameter makes it ask Sleeper's servers). */
+async function getJSON(url, {live = false} = {}) {
   let resp;
-  try { resp = await fetch(url, {credentials: 'omit'}); }
+  if (live && /sleeper\.(app|com)/.test(url)) url += (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+  try { resp = await fetch(url, live ? {credentials: 'omit', cache: 'no-store'} : {credentials: 'omit'}); }
   catch (e) { throw new Error('Could not reach the server. Check your connection.'); }
   if (resp.status === 401 || resp.status === 403) { const err = new Error('private'); err.status = resp.status; throw err; }
   if (!resp.ok) throw new Error(`Request failed (${resp.status}).`);
@@ -2181,12 +2185,12 @@ async function loadSleeper(leagueId) {
 }
 
 const ESPN_VIEWS = ['mSettings', 'mTeam', 'mRoster', 'mMatchupScore', 'mLiveScoring'];
-async function loadEspn(leagueId, myTeam) {
+async function loadEspn(leagueId, myTeam, live = false) {
   const game = NBA ? `fba/seasons/${D.espn_season}` : `ffl/seasons/${D.season}`;
   const url = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/${game}/segments/0/leagues/${leagueId}?` +
     ESPN_VIEWS.map(v => 'view=' + v).join('&');
   try {
-    return (NBA ? parseEspnNba : parseEspn)(await getJSON(url), myTeam);
+    return (NBA ? parseEspnNba : parseEspn)(await getJSON(url, {live}), myTeam);
   } catch (e) {
     if (e.message === 'private') throw new Error('This ESPN league is private. Run python3 update.py --espn-login in the project folder to sign in to ESPN and add it.');
     throw e;
@@ -4237,7 +4241,7 @@ function renderMatchupTab(ctx, box) {
     badge.firstChild.appendChild(document.createTextNode('LIVE'));
     const canRefresh = /^(sleeper|espn):/.test(ctx.active.key);   // demo and private ESPN leagues can't be refreshed from the page
     const how = !canRefresh ? ' · live league scores aren\'t available for this league here, so these use the last update'
-      : leagueLive.at ? ` · scores updated ${leagueLive.at.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'})}, refreshing every minute` : ' · fetching live scores…';
+      : leagueLive.at ? ` · scores updated ${leagueLive.at.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'})}, refreshing every 15 seconds` : ' · fetching live scores…';
     badge.appendChild(document.createTextNode(how));
     s.appendChild(badge);
   }
@@ -5187,7 +5191,7 @@ function confetti() {
 // Scores come live from ESPN's public scoreboard, which a page may read directly. Betting
 // lines vanish from it once a game starts, so update.py saves the pre-game lines (D.slate.odds)
 // and the page keeps whichever it saw last. While games are live the scoreboard is re-read
-// every 20 seconds; football big plays come from each live game's play-by-play.
+// every 10 seconds; football big plays come from each live game's play-by-play.
 
 const SLATE_PATH = NBA ? 'basketball/nba' : 'football/nfl';
 const ESPN_TO_SLEEPER = NBA ? {GS: 'GSW', NY: 'NYK', SA: 'SAS', NO: 'NOP', UTAH: 'UTA', WSH: 'WAS'} : {WSH: 'WAS'};
@@ -5241,6 +5245,31 @@ function parseSlateEvent(e) {
   };
 }
 
+/** ESPN's core game feed runs about 10 seconds ahead of the scoreboard (measured during a live game), so for games in
+ *  progress take the clock, period and score from it when it's further along. Three small requests per live game. */
+async function overlayCoreLive(events) {
+  const base = `https://sports.core.api.espn.com/v2/sports/${NBA ? 'basketball/leagues/nba' : 'football/leagues/nfl'}/events`;
+  await Promise.all(events.filter(ev => ev.state === 'in').map(async ev => {
+    const comp = `${base}/${ev.id}/competitions/${ev.id}`;
+    try {
+      const [st, hs, as] = await Promise.all([
+        getJSON(`${comp}/status`, {live: true}),
+        getJSON(`${comp}/competitors/${ev.home.id}/score`, {live: true}),
+        getJSON(`${comp}/competitors/${ev.away.id}/score`, {live: true}),
+      ]);
+      const period = st.period || 0, clock = st.clock != null ? st.clock : ev.clock;
+      const ahead = period > ev.period || (period === ev.period && clock < ev.clock) || (st.type || {}).state === 'post';
+      if (!ahead) return;
+      ev.period = period;
+      ev.clock = clock;
+      if ((st.type || {}).shortDetail) ev.detail = st.type.shortDetail;
+      if ((st.type || {}).state) ev.state = st.type.state;
+      if (hs && hs.displayValue != null) ev.home.score = hs.displayValue;
+      if (as && as.displayValue != null) ev.away.score = as.displayValue;
+    } catch (e) { /* keep the scoreboard's numbers */ }
+  }));
+}
+
 /** Share of a game still to play: 1 before it starts, 0 once it's over. */
 function gameLeft(ev) {
   if (ev.state === 'pre') return 1;
@@ -5273,7 +5302,7 @@ async function refreshPlays() {
   const want = slate.events.filter(e => e.state === 'in' || (e.state === 'post' && !(slate.plays[e.id] || {}).final));
   await Promise.all(want.slice(0, 16).map(async ev => {
     try {
-      const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${ev.id}`);
+      const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${ev.id}`, {live: true});
       const plays = [];
       ((s.drives || {}).previous || []).concat((s.drives || {}).current ? [s.drives.current] : []).forEach(dr => (dr.plays || []).forEach(p => {
         const type = (p.type || {}).text || '';
@@ -5292,8 +5321,9 @@ async function refreshSlate() {
   if (slate.loading) return;
   slate.loading = true;
   try {
-    const lists = await Promise.all(slateUrls().map(u => getJSON(u).then(d => d.events || []).catch(() => null)));
+    const lists = await Promise.all(slateUrls().map(u => getJSON(u, {live: true}).then(d => d.events || []).catch(() => null)));
     const events = lists.filter(Boolean).flat().map(parseSlateEvent).sort((a, b) => a.date.localeCompare(b.date));
+    await overlayCoreLive(events);
     if (events.length) { slate.events = events; slate.error = null; }
     else if (lists.every(x => x === null)) slate.error = 'Couldn\'t reach ESPN for live scores. Check your connection.';
     slate.fetched = new Date();
@@ -5306,12 +5336,12 @@ async function refreshSlate() {
   if (view === 'league') liveLeagueRefresh();
 }
 
-// Every 20 seconds while games are live, every 5 minutes otherwise; only while the tab is visible.
+// Every 10 seconds while games are live, every 5 minutes otherwise; only while the tab is visible.
 setInterval(() => {
   if (document.hidden || !['slate', 'league'].includes(view)) return;
   slate.tick++;
-  if (anyLive() || slate.tick % 15 === 0) refreshSlate();
-}, 20000);
+  if (anyLive() || slate.tick % 30 === 0) refreshSlate();
+}, 10000);
 
 function highlights() {
   const label = ev => `${ev.away.abbr} ${ev.away.score ?? ''} – ${ev.home.abbr} ${ev.home.score ?? ''} · ${ev.state === 'in' ? ev.detail : 'Final'}`;
@@ -5441,7 +5471,7 @@ function renderSlate() {
   const status = el('div', 'desc');
   if (live) status.appendChild(el('span', 'sl-live-dot', ''));
   status.appendChild(document.createTextNode(slate.fetched
-    ? `${live ? 'Live · ' : ''}Updated ${slate.fetched.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'})}${live ? ' · refreshes every 20 seconds' : ''}`
+    ? `${live ? 'Live · ' : ''}Updated ${slate.fetched.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'})}${live ? ' · refreshes every 10 seconds' : ''}`
     : 'Loading scores from ESPN…'));
   titleBox.appendChild(status);
   head.appendChild(titleBox);
@@ -5754,7 +5784,7 @@ async function gvLoad() {
   gv.loading = true;
   try {
     const id = gv.id;
-    const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${SLATE_PATH}/summary?event=${id}`);
+    const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${SLATE_PATH}/summary?event=${id}`, {live: true});
     if (gv.id !== id) return;
     const first = !gv.data;
     gv.data = s;
@@ -6028,7 +6058,7 @@ async function playerLiveLine(sid) {
   if (!p) return null;
   const ev = slate.events.find(e => e.state === 'in' && (e.home.abbr === p.t || e.away.abbr === p.t));
   if (!ev) return null;
-  const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${SLATE_PATH}/summary?event=${ev.id}`);
+  const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${SLATE_PATH}/summary?event=${ev.id}`, {live: true});
   const tm = ((s.boxscore || {}).players || []).find(x => abbrOf((x.team || {}).abbreviation) === p.t);
   const opp = ev.home.abbr === p.t ? ev.away.abbr : ev.home.abbr;
   const out = {opp, detail: ev.detail, score: `${ev.away.abbr} ${ev.away.score} – ${ev.home.abbr} ${ev.home.score}`, pts: 0, text: 'No stats yet'};
@@ -6115,11 +6145,11 @@ function footballStatText(st, pos) {
 }
 
 async function refreshWeekStats(force) {
-  if (weekStats.loading || (!force && Date.now() - weekStats.at < 55000)) return false;
+  if (weekStats.loading || (!force && Date.now() - weekStats.at < (anyLive() ? 20000 : 55000))) return false;
   weekStats.loading = true;
   try {
     const pos = NBA ? '' : ['QB', 'RB', 'WR', 'TE', 'K', 'DEF'].map(p => `&position[]=${p}`).join('');
-    const rows = await getJSON(`https://api.sleeper.com/stats/${NBA ? 'nba' : 'nfl'}/${D.season}/${D.week}?season_type=regular${pos}`);
+    const rows = await getJSON(`https://api.sleeper.com/stats/${NBA ? 'nba' : 'nfl'}/${D.season}/${D.week}?season_type=regular${pos}`, {live: anyLive()});
     const out = {};
     (rows || []).forEach(e => {
       const st = e.stats || {};
@@ -6191,7 +6221,7 @@ function renderLiveLeaders() {
     });
   }
   const ago = weekStats.at ? new Date(weekStats.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : null;
-  document.getElementById('foot').textContent = `Highlighted players are in a game right now. ${ago ? `Updated ${ago}; refreshes every minute while games are on.` : ''}`;
+  document.getElementById('foot').textContent = `Highlighted players are in a game right now. ${ago ? `Updated ${ago}; refreshes every 30 seconds while games are on.` : ''}`;
 }
 
 // Keep the Live leaders board fresh while it's on screen.
@@ -6204,17 +6234,19 @@ setInterval(async () => {
 
 // ---------------------------------------------------------------- live fantasy matchups
 
-// While the Matchup tab is open, re-read the league about once a minute so lineup changes show up.
+// While the Matchup tab is open, re-read the league every 15 seconds during games (about once a minute otherwise)
+// so scores and lineup changes show up.
 setInterval(() => {
   if (!document.hidden && view === 'league' && leagueSub === 'matchup') liveLeagueRefresh();
-}, 30000);
+}, 15000);
 
 const leagueLive = {at: null, busy: false, players: {}, unsupported: false};
 
 async function liveLeagueRefresh() {
   const ctx = leagueCtx;
   if (!ctx || leagueLive.busy || !(weekUnderway() || (view === 'league' && leagueSub === 'matchup'))) return;
-  if (leagueLive.at && Date.now() - leagueLive.at < 55000 && leagueLive.key === ctx.active.key) return;   // at most once a minute
+  const gap = anyLive() ? 14000 : 55000;   // every 15 seconds during games, about once a minute otherwise
+  if (leagueLive.at && Date.now() - leagueLive.at < gap && leagueLive.key === ctx.active.key) return;
   leagueLive.key = ctx.active.key;
   const {L, active} = ctx;
   const w = curWeek(L);
@@ -6222,7 +6254,7 @@ async function liveLeagueRefresh() {
   leagueLive.busy = true;
   try {
     if (active.key.startsWith('sleeper:')) {
-      const rows = await getJSON(`${SLEEPER}/league/${active.key.slice(8)}/matchups/${w}`);
+      const rows = await getJSON(`${SLEEPER}/league/${active.key.slice(8)}/matchups/${w}`, {live: true});
       const byRoster = Object.fromEntries(rows.map(r => [r.roster_id, r]));
       L.schedule.filter(m => m.week === w).forEach(m => {
         if (byRoster[m.a]) m.ap = byRoster[m.a].points || 0;
@@ -6234,7 +6266,7 @@ async function liveLeagueRefresh() {
         if (t && r.starters) t.current = L.slots.map((slot, i) => ({slot, pl: r.starters[i] && r.starters[i] !== '0' ? sleeperPlayer(r.starters[i]) : null}));
       });
     } else {
-      const fresh = await loadEspn(active.key.slice(5));
+      const fresh = await loadEspn(active.key.slice(5), undefined, true);
       fresh.schedule.filter(m => m.week === w).forEach(f => {
         const m = L.schedule.find(x => x.week === w && x.a === f.a && x.b === f.b);
         if (m) { m.ap = f.ap; m.bp = f.bp; }
