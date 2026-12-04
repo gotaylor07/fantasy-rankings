@@ -86,7 +86,17 @@ def load_season(season: int, through_week: int | None = None, fetch=sleeper_stat
     if through_week is None:
         out = {"cols": COLS, "complete": True, "rows": [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]}
     path.write_text(json.dumps(out, separators=(",", ":")))
-    return out["rows"] if through_week is None else [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]
+    return out["rows"] if through_week is None else [r for w in sorted(weeks, key=int) if int(w) <= through_week
+                                                     for r in weeks[w]["rows"]]
+
+
+def played_this_week(season: int, week: int, today: str, fetch=sleeper_stats) -> list:
+    """Rows for games of the week in progress that were played before today (e.g. Thursday night's). Not cached and
+    not part of the database: only used to see who is back from injury before the week is over."""
+    try:
+        return [r for r in _rows(fetch(season, week), week) if r[COLS.index("date")] and r[COLS.index("date")] < today]
+    except Exception:
+        return []
 
 
 DRAFT_URL = "https://github.com/nflverse/nflverse-data/releases/download/draft_picks/draft_picks.csv"

@@ -339,6 +339,11 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         pos_of.setdefault(k_, v_.get("position"))
     draft_curve = DY.draft_curve(picks, pos_of, season_points, season - 1)
     qbs = QBSituation(P, index, season, week, games, depth or {}, player_data.get("espn_ids") or {})
+    # Games already played this week (Thursday night's), so the backup check sees a starter who just returned.
+    this_week = defaultdict(list)
+    for r in DB.played_this_week(season, week, date.today().isoformat()):
+        this_week[r[C["pid"]]].append((season, week, r))
+    teams_this_week = {g[2][C["team"]] for gs in this_week.values() for g in gs}
     cons_w, cons_r = _consensus(types, "week"), _consensus(types, "ros")
     week_rows, ros_rows, dyn_rows = defaultdict(list), defaultdict(list), defaultdict(list)
     for sid, p in P.items():
@@ -417,6 +422,10 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                 for y in range(max(min(L), season - 2), season + 1):
                     tg_y = len([g for g in index.team_games.get((L[y]["team"] if y in L else team), []) if g[0] == y]) or (DB.weeks_in(y) - 1)
                     gp_y = L[y]["gp"] if y in L else 0
+                    if y == season and teams_this_week:   # count games already played this week (a starter just back)
+                        tm_y = L[y]["team"] if y in L else team
+                        tg_y += tm_y in teams_this_week
+                        gp_y += any(g[2][C["team"]] == tm_y for g in this_week.get(sid, []))
                     if pos == "QB" and y in L:   # a QB who didn't start the games he played lost the job, not his health
                         started = sum(1 for (a_, w_) in index.team_games.get(L[y]["team"], []) if a_ == y and index.starter.get((y, w_, L[y]["team"])) == sid)
                         if started < 0.9 * gp_y:
@@ -461,14 +470,14 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             # Running backs who've lost the job back to a healthy teammate (dynasty.backup_factor).
             backup = None
             if pos == "RB" and f:
-                mine = [g for g in index.games.get(sid, []) if g[0] == season]
+                mine = [g for g in index.games.get(sid, []) if g[0] == season] + this_week.get(sid, [])
                 snap = lambda r: _f(r, "off_snp") / _f(r, "tm_off_snp") if _f(r, "tm_off_snp") else 0.0
                 touch = lambda r: _f(r, "rush_att") + _f(r, "rec_tgt")
                 avg = lambda f_, gs: sum(f_(r) for _, _, r in gs) / len(gs)
                 mates = []
                 for o, op in P.items():
                     if o != sid and op.get("p") == "RB" and op.get("t") == team and op.get("i") not in NO_PLAY:
-                        og = [g for g in index.games.get(o, []) if g[0] == season]
+                        og = [g for g in index.games.get(o, []) if g[0] == season] + this_week.get(o, [])
                         if og:
                             mates.append((avg(touch, og[-4:]), op.get("n"), {g[1]: g[2] for g in og}))
                 top = max(mates, key=lambda m: m[0]) if mates else None

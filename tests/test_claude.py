@@ -68,6 +68,19 @@ class ScheduleTests(unittest.TestCase):
             out = db.schedule(2013, fetch=lambda s: feed)
         self.assertEqual(out, {(1, "BUF"): True, (1, "NE"): False})
 
+    def test_current_season_stops_at_finished_weeks(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        row = lambda d: {"player_id": "1", "player": {"position": "RB"}, "team": "KC", "date": d, "stats": {"gp": 1, "rush_yd": 50}}
+        feed = lambda s, w: [row(f"2026-11-{10 + w:02d}")]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "DB_DIR", Path(tmp)):
+            self.assertEqual(len(db.load_season(2026, 3, fetch=feed)), 3)
+            self.assertEqual(len(db.load_season(2026, 2, fetch=feed)), 2)   # a later week cached earlier isn't counted
+        self.assertEqual(len(db.played_this_week(2026, 4, "2026-11-15", fetch=feed)), 1)   # played on the 14th
+        self.assertEqual(db.played_this_week(2026, 4, "2026-11-14", fetch=feed), [])
+        self.assertEqual(db.played_this_week(2026, 4, "2026-11-15", fetch=lambda s, w: 1 / 0), [])
+
     def test_every_position_has_an_opponent_measure(self):
         from rankings.claude import features
         for pos in build.POSITIONS:
