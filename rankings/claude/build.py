@@ -323,6 +323,21 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
     dyn_models = DY.train(index, lines, years_exp, season)
     dyn_lines = lines
     star_ranks = DY.season_ranks(index, dyn_lines, [season - 2, season - 1, season])
+    # Draft pedigree for young players (dynasty.PEDIGREE_GAMES): what each draft slot has historically scored.
+    try:
+        picks = DY.match_draft(meta, DB.draft_picks())
+    except Exception as exc:   # without it, young players are valued on their stats alone
+        print(f"  FAIL claude   draft picks: {type(exc).__name__}: {exc}")
+        picks = {}
+    season_points, career_games = defaultdict(float), defaultdict(int)
+    for s_, rows_ in data.items():
+        for r in rows_:
+            season_points[(r[C["pid"]], s_)] += r[C["pts"]]
+            career_games[r[C["pid"]]] += 1
+    pos_of = dict(index.pos_of)
+    for k_, v_ in meta.items():
+        pos_of.setdefault(k_, v_.get("position"))
+    draft_curve = DY.draft_curve(picks, pos_of, season_points, season - 1)
     qbs = QBSituation(P, index, season, week, games, depth or {}, player_data.get("espn_ids") or {})
     cons_w, cons_r = _consensus(types, "week"), _consensus(types, "ros")
     week_rows, ros_rows, dyn_rows = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -376,29 +391,55 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                   "games": round(ros_games, 1), "ppg": round(ros_total / ros_games, 1) if ros_games else 0,
                                   "playoff": round(playoff, 1),
                                   "cons": cons_r.get(sid)})
-        if pos in SKILL and dyn_lines.get(sid):
-            L = dyn_lines[sid]
-            last = max(L)
-            team_games = len([g for g in index.team_games.get(team, []) if g[0] == last]) or (DB.weeks_in(last) - 1)
-            exp = years_exp.get(sid)
-            f = DY.state(index, dyn_lines, dyn_models["bars"], sid, last, team_games if last == season else DB.weeks_in(last) - 1,
-                         exp - (season - last) if isinstance(exp, int) else None, date(season + 1, 9, 1) if last == season else date(season, 9, 1))
-            if last < season:   # missed this whole season so far
-                f["avail"] = 0.0
-                f["avail3"] = (2 * f["avail3"]) / 3
+        drafted = picks.get(sid)
+        young_pick = drafted and season - drafted[0] + 1 <= DY.PEDIGREE_YEARS
+        if pos in SKILL and (dyn_lines.get(sid) or young_pick):
+            L = dyn_lines.get(sid) or {}
             nq = qbs.next_season(team) if pos != "QB" else None
-            path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
-            points = DY.value(path) + ros_total
+            f, model_pts, path = None, [0.0] * DY.YEARS, None
+            if L:
+                last = max(L)
+                # A latest season of only a few games (hurt early) says little: build on his last real season,
+                # and count the missed season against his availability.
+                short = L[last]["gp"] < 4 and last == season and any(y < last and L[y]["gp"] >= 4 for y in L)
+                base_s = max(y for y in L if y < last and L[y]["gp"] >= 4) if short else last
+                team_games = len([g for g in index.team_games.get(team, []) if g[0] == base_s]) or (DB.weeks_in(base_s) - 1)
+                exp = years_exp.get(sid)
+                f = DY.state(index, dyn_lines, dyn_models["bars"], sid, base_s, team_games if base_s == season else DB.weeks_in(base_s) - 1,
+                             exp - (season - base_s) if isinstance(exp, int) else None, date(season + 1, 9, 1))
+                if base_s < season:   # missed all or most of this season so far
+                    now = len([g for g in index.team_games.get(team, []) if g[0] == season]) or 1
+                    share = (L[season]["gp"] / now) if season in L else 0.0
+                    f["avail"] = min(1.0, share)
+                    f["avail3"] = (2 * f["avail3"] + f["avail"]) / 3
+                if pos == "QB" and qbs.next_season(team) == sid:
+                    f["starts"] = 1.0   # his team's expected starter next season (QBSituation), even if hurt now
+                path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
+                model_pts = [17 * ppg * g for k, ppg, g in path]
+            # Draft pedigree: blend in what his draft slot has historically scored, counting less as he plays.
+            w, prior = 0.0, None
+            if young_pick and draft_curve:
+                years_in = season - drafted[0] + 1
+                w = DY.pedigree_weight(career_games.get(sid, 0), years_in)
+                prior = DY.pedigree_path(draft_curve, pos, drafted[1], years_in + 1)
+            # Only ever a lift: a high pick is valued like one until he shows otherwise, and a late pick who has
+            # outplayed his slot keeps the value his play has earned.
+            seasons_pts = [max(m, w * pr + (1 - w) * m) for pr, m in zip(prior, model_pts)] if prior else model_pts
+            points = sum(DY.DISCOUNT ** k * x for k, x in enumerate(seasons_pts)) + ros_total
+            if points <= 0:
+                continue
             ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
             best = min(ranks) if ranks else None
-            star = DY.star_premium(pos, f, best)
+            star = DY.star_premium(pos, f, best) if f else 0.0
             val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
                                   "points": round(points), "star": star or None, "best": best,
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
-                                  "avail": round(100 * f["avail3"]), "next": round(17 * path[0][1] * path[0][2]),
-                                  "path": [round(17 * ppg * g) for k, ppg, g in path], "cons": None,
-                                  "qb": P[nq]["n"] if nq and nq in P else None})
+                                  "avail": round(100 * f["avail3"]) if f else None,
+                                  "next": round(seasons_pts[0]),
+                                  "path": [round(x) for x in seasons_pts], "cons": None,
+                                  "qb": P[nq]["n"] if nq and nq in P else None,
+                                  "draft": {"year": drafted[0], "pick": drafted[1], "w": round(w, 2)} if drafted else None})
 
     cons_d = _consensus(types, "dynasty")
     out = {}
@@ -431,7 +472,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
                                    "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. "
-                                   "Players who haven't played an NFL game yet aren't ranked."},
+                                   "Young drafted players blend in what their draft slot has historically scored, counting less as they play."},
         "accuracy": accuracy,
         "backtest": holdout,
         "curves": {pos: _curve_pct(c) for pos, c in dyn_models.get("curves", {}).items()},

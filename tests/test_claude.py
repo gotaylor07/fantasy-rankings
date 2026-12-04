@@ -129,5 +129,22 @@ class StarTests(unittest.TestCase):
         self.assertEqual(dynasty.star_premium("QB", {"age": 34.3}, 3), 0.0)   # a 33-year-old QB is valued on points alone
 
 
+class PedigreeTests(unittest.TestCase):
+    def test_draft_weight_shrinks_as_he_plays(self):
+        from rankings.claude import dynasty
+        self.assertEqual(dynasty.pedigree_weight(0, 1), 1.0)
+        self.assertAlmostEqual(dynasty.pedigree_weight(17, 2), 0.5)
+        self.assertEqual(dynasty.pedigree_weight(0, dynasty.PEDIGREE_YEARS + 1), 0.0)
+
+    def test_draft_curve_values_high_picks_more(self):
+        from rankings.claude import dynasty
+        picks = {f"p{i}": (2015, i) for i in range(1, 61)}
+        pos_of = {k: "QB" for k in picks}
+        pts = {(k, 2015 + j): 300.0 / (pk ** 0.5) for k, (_, pk) in picks.items() for j in range(5)}
+        curve = dynasty.draft_curve(picks, pos_of, pts, 2025)
+        first, later = dynasty.pedigree_path(curve, "QB", 1, 1), dynasty.pedigree_path(curve, "QB", 50, 1)
+        self.assertGreater(first[0], later[0])
+
+
 if __name__ == "__main__":
     unittest.main()

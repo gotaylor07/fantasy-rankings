@@ -36,7 +36,10 @@ HORIZONS = 4
 DISCOUNT = 0.85
 HINGES = (24, 26, 29, 32, 35)   # the age effect on games played can bend at each of these, learned per position
 FEATURES = ["ppg", "ppg_prev", "peak", "elite", "young_elite", "snap", "tgt_sh", "rush_sh", "pass_att",
-            "exp", "avail", "avail3", "ahead", "ahead_ppg", "ahead_peak", "ahead_elite", "age"] + [f"over{h}" for h in HINGES]
+            "exp", "avail", "avail3", "ahead", "ahead_ppg", "ahead_peak", "ahead_elite", "age", "starts", "ahead_starts"] + \
+           [f"over{h}" for h in HINGES]
+# starts: for QBs, the share of his team's games he started. Games played alone can't tell an injured starter from a
+# benched backup; with this the games model learns that starters keep starting (2017-2021 test: QB 0.264 -> 0.267).
 # Points per game: the position's age curve (age_curves) gives the change it expects between his age now and his age
 # that season, alone and times his current level, and the model learns from history how much of that change players
 # like him really followed (a young TE already producing grows less than the average young TE). Plain age terms stay
@@ -69,6 +72,7 @@ def _ahead(f, k):
     x["ahead_ppg"] = k * f["ppg"]
     x["ahead_peak"] = k * f["peak"]
     x["ahead_elite"] = k * f["young_elite"]
+    x["ahead_starts"] = k * f["starts"]
     return x
 
 
@@ -203,6 +207,8 @@ def state(index, lines, bars, pid, s, team_games: int, years_exp, on: date):
          "snap": cur["snap"], "tgt_sh": cur["tgt_sh"], "rush_sh": cur["rush_sh"], "pass_att": cur["pass_att"],
          "age": age if age is not None else 26.5,
          "exp": years_exp if years_exp is not None else s - first, "avail": avail, "avail3": avail3, "qb": cur["qb"]}
+    tg = [g for g in index.team_games.get(cur["team"], []) if g[0] == s]
+    f["starts"] = (sum(1 for (a, w) in tg if index.starter.get((a, w, cur["team"])) == pid) / len(tg)) if tg and pos == "QB" else 0.0
     return _ages(f)
 
 
@@ -301,6 +307,72 @@ def star_premium(pos: str, f: dict, best_rank) -> float:
     age_now = f["age"] - 1            # f["age"] is his age next season
     youth = 1.0 - min(1.0, max(0.0, age_now - PRIME_END[pos]) / STAR_FADE)
     return round(STAR_PREMIUM * youth, 3)
+
+
+# Draft pedigree. A young player's value blends what players drafted where he was have actually scored in each of their
+# first five seasons (draft_curve, learned from every class since 2012) with his own stats-based projection. The draft
+# weight shrinks as he plays: PEDIGREE_GAMES / (PEDIGREE_GAMES + his NFL games), so a top pick is valued like one until
+# his play says otherwise, as teams use him. Only for drafted players in their first PEDIGREE_YEARS seasons, and only ever
+# a lift: a late pick who has outplayed his draft slot keeps the value his play has earned.
+# This is partly a valuation choice: backtests found draft position adds little once a player has NFL production.
+PEDIGREE_GAMES = 17
+PEDIGREE_YEARS = 4
+
+
+def match_draft(meta: dict, rows: list) -> dict:
+    """{sleeper id: (draft season, overall pick)}, matched by NFL id, else by unique name and position."""
+    from ..aggregate import norm_name
+    by_gsis = {(v.get("gsis_id") or "").strip(): k for k, v in meta.items() if v.get("gsis_id")}
+    by_name = defaultdict(list)
+    for k, v in meta.items():
+        if v.get("position") in SKILL:
+            by_name[(norm_name(v.get("full_name") or ""), v["position"])].append(k)
+    out = {}
+    for season, rnd, pick, gsis, name, pos in rows:
+        sid = by_gsis.get(gsis) if gsis else None
+        if not sid:
+            c = by_name.get((norm_name(name), pos), [])
+            sid = c[0] if len(c) == 1 else None
+        if sid and pick:
+            out[sid] = (season, pick)
+    return out
+
+
+def draft_curve(picks: dict, pos_of: dict, season_points: dict, last_season: int) -> dict:
+    """{(pos, year in league): (a, b)} with expected season points = a + b * ln(pick), fitted on every drafted player
+    whose year was visible (seasons through last_season; 0 points for a season he didn't play)."""
+    out = {}
+    for pos in SKILL:
+        for k in range(1, 6):
+            xs, ys = [], []
+            for sid, (season, pick) in picks.items():
+                if pos_of.get(sid) != pos or season < 2012 or season + k - 1 > last_season:
+                    continue
+                xs.append(math.log(pick))
+                ys.append(season_points.get((sid, season + k - 1), 0.0))
+            if len(xs) < 20:
+                continue
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sum((x - mx) ** 2 for x in xs) or 1)
+            out[(pos, k)] = (my - b * mx, b)
+    return out
+
+
+def pedigree_path(curve: dict, pos: str, pick: int, year_next: int) -> list:
+    """Expected points in each of the next YEARS seasons for a pick, starting at his year_next-th season in the league."""
+    out = []
+    for j in range(YEARS):
+        k = min(year_next + j, 5)
+        a, b = curve.get((pos, k), (0.0, 0.0))
+        out.append(max(0.0, a + b * math.log(pick)))
+    return out
+
+
+def pedigree_weight(nfl_games: int, years_in: int) -> float:
+    """How much the draft-slot expectation counts (0 once he's past his first PEDIGREE_YEARS seasons)."""
+    if years_in > PEDIGREE_YEARS:
+        return 0.0
+    return PEDIGREE_GAMES / (PEDIGREE_GAMES + nfl_games)
 
 
 def value(path: list, games_per_season: int = 17) -> float:

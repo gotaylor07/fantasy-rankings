@@ -1829,6 +1829,11 @@ function renderClaude() {
     const starName = r => {
       const c = clName(r, null, r.qb ? `QB next season: ${r.qb}` : null);
       c.appendChild(el('div', 'cl-sub m-only', `Next 5 seasons: ${r.path.join(' · ')}`));   // phones: the path column moves here
+      if (r.draft && r.draft.w > 0) {
+        const dl = el('div', 'cl-sub', `Drafted #${r.draft.pick} in ${r.draft.year} · draft slot counts ${Math.round(100 * r.draft.w)}%`);
+        dl.title = 'What players drafted at this slot have historically scored is blended into his value, counting less as he plays more NFL games. It can only raise his value, never lower it.';
+        c.appendChild(dl);
+      }
       if (r.star) {
         const st = el('span', 'cl-star', '★');
         st.title = `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;
@@ -1840,7 +1845,7 @@ function renderClaude() {
     };
     body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', 'm-hide'], ['Availability', '', 'Avail.'], ['QB next season', 'l m-hide'], ['Consensus', '', 'Cons.']], rows, r => [
       td(r.rank, 'rank'), starName(r), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
-      td(r.path.join(' → '), 'cl-path m-hide'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted m-hide'), clConsensus(r),
+      td(r.path.join(' → '), 'cl-path m-hide'), td(r.avail != null ? r.avail + '%' : '–', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted m-hide'), clConsensus(r),
     ]));
   }
   const m = CL.model || {};

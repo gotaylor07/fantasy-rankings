@@ -89,6 +89,40 @@ def load_season(season: int, through_week: int | None = None, fetch=sleeper_stat
     return out["rows"] if through_week is None else [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]
 
 
+DRAFT_URL = "https://github.com/nflverse/nflverse-data/releases/download/draft_picks/draft_picks.csv"
+
+
+def draft_picks(fetch=None) -> list:
+    """Every QB/RB/WR/TE drafted since 2000: [season, round, overall pick, gsis id, name, position].
+
+    From nflverse's open copy of the NFL draft. Only the facts of the pick are kept: the file also carries career
+    outcomes (Pro Bowls, approximate value), which would leak the future into the model. Refreshed weekly.
+    """
+    import csv
+    import io
+    DB_DIR.mkdir(parents=True, exist_ok=True)
+    path = DB_DIR / "draft_picks.json"
+    if path.exists() and time.time() - path.stat().st_mtime < 7 * 86400:
+        return json.loads(path.read_text())
+    try:
+        if fetch:
+            text = fetch()
+        else:
+            from ..sources import _get
+            text = _get(DRAFT_URL).text
+    except Exception:
+        if path.exists():
+            return json.loads(path.read_text())   # keep last week's copy
+        raise
+    rows = []
+    for r in csv.DictReader(io.StringIO(text)):
+        if r.get("position") in ("QB", "RB", "WR", "TE") and r.get("season", "0").isdigit() and int(r["season"]) >= 2000:
+            rows.append([int(r["season"]), int(r["round"] or 0), int(r["pick"] or 0), (r.get("gsis_id") or "").strip(),
+                         r.get("pfr_player_name") or "", r["position"]])
+    path.write_text(json.dumps(rows))
+    return rows
+
+
 def schedule(season: int, fetch=None) -> dict:
     """{(week, team): True if home, False if away} for a regular season. Finished seasons are cached for good."""
     DB_DIR.mkdir(parents=True, exist_ok=True)
