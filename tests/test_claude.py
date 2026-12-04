@@ -125,9 +125,8 @@ class StarTests(unittest.TestCase):
         self.assertEqual(dynasty.star_premium("WR", young, 2), dynasty.STAR_PREMIUM)
         self.assertEqual(dynasty.star_premium("WR", young, 4), 0.0)       # not a top-3 season
         self.assertEqual(dynasty.star_premium("WR", young, None), 0.0)
-        self.assertEqual(dynasty.star_premium("WR", {"age": 31.0}, 1), round(dynasty.STAR_PREMIUM / 2, 3))   # 2 years past prime
-        self.assertEqual(dynasty.star_premium("WR", {"age": 34.0}, 1), 0.0)
-        self.assertEqual(dynasty.star_premium("QB", {"age": 31.0}, 1), dynasty.STAR_PREMIUM)   # QBs' prime runs longer
+        self.assertEqual(dynasty.star_premium("WR", {"age": 31.0}, 1), round(dynasty.STAR_PREMIUM / 2, 3))   # 30 now: halfway
+        self.assertEqual(dynasty.star_premium("QB", {"age": 34.3}, 3), 0.0)   # a 33-year-old QB is valued on points alone
 
 
 if __name__ == "__main__":

@@ -429,8 +429,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                     "description": "Expected full-PPR points over the next five seasons (each later season counts for less), "
                                    "from production with his QB's effect taken out, usage, age and injury history, learned from how "
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
-                                   "★ Stars (a top-3 season at the position in the last three, with prime years ahead) get a 20% premium, "
-                                   "as dynasty managers pay extra for top-tier players; it fades as they age out of their prime. "
+                                   "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
+                                   "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. "
                                    "Players who haven't played an NFL game yet aren't ranked."},
         "accuracy": accuracy,
         "backtest": holdout,

@@ -271,8 +271,11 @@ def project(models, pos, f: dict, qb_next: float | None = None) -> list:
 # their prime ahead, because top-tier weeks win titles; this adds that on top of projected points.
 STAR_PREMIUM = 0.20   # +20% for a star: a top-3 season at his position (points per game, QB effect removed) in the last three
 STAR_TOP = 3
-PRIME_END = {"QB": 32, "RB": 26, "WR": 28, "TE": 28}   # where each position's age curve starts to fall
-STAR_FADE = 4         # the premium shrinks to nothing over this many years past the end of his prime
+# How many more top-5 seasons stars have had, by age at their top-3 season (2012-2022): about 1.3-2.2 in the next five
+# at 28 or younger, then far fewer (QBs 32+: 1.2, vs 2.2 for 25 and under). So the premium is full through 28 and
+# fades to nothing by 32, at every position: dynasty value should lean to young stars.
+PRIME_END = {"QB": 28, "RB": 28, "WR": 28, "TE": 28}
+STAR_FADE = 4         # the premium shrinks to nothing over this many years past 28
 
 
 def season_ranks(index, lines, seasons) -> dict:
