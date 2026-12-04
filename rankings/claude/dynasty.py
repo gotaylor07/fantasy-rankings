@@ -300,6 +300,23 @@ def season_ranks(index, lines, seasons) -> dict:
     return out
 
 
+# Rising stars: young first-round picks who have already played at a high level (a top-8 season, top 5 at TE, in the
+# last three) but haven't had a top-3 season yet. Same premium as a star: dynasty managers pay for proven young talent
+# at premium draft capital, and the user wants players like Caleb Williams and Jayden Daniels valued that way.
+RISING_TOP = {"QB": 8, "RB": 8, "WR": 8, "TE": 5}
+RISING_PICK = 32       # first round
+RISING_MAX_AGE = 26.0  # his age at the start of this season
+
+
+def rising_premium(pos: str, f: dict, best_rank, pick) -> float:
+    """Share added for a rising star (0 if he isn't one, or is already a star)."""
+    if best_rank is None or best_rank <= STAR_TOP or best_rank > RISING_TOP[pos] or not pick or pick > RISING_PICK:
+        return 0.0
+    if f["age"] - 1 > RISING_MAX_AGE:   # f["age"] is his age at the start of next season
+        return 0.0
+    return STAR_PREMIUM
+
+
 def star_premium(pos: str, f: dict, best_rank) -> float:
     """Share added to a player's dynasty value for being a star with prime years ahead (0 if he isn't one)."""
     if best_rank is None or best_rank > STAR_TOP:

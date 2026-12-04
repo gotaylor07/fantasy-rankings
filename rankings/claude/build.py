@@ -431,9 +431,11 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
             best = min(ranks) if ranks else None
             star = DY.star_premium(pos, f, best) if f else 0.0
+            rising = DY.rising_premium(pos, f, best, drafted[1] if drafted else None) if f and not star else 0.0
+            star = star or rising
             val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
-                                  "points": round(points), "star": star or None, "best": best,
+                                  "points": round(points), "star": star or None, "best": best, "rising": bool(rising),
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]) if f else None,
                                   "next": round(seasons_pts[0]),
@@ -471,7 +473,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "from production with his QB's effect taken out, usage, age and injury history, learned from how "
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
-                                   "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. "
+                                   "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. Rising stars "
+                                   "(first-round picks 26 or younger with a top-8 season) get the same. "
                                    "Young drafted players blend in what their draft slot has historically scored, counting less as they play."},
         "accuracy": accuracy,
         "backtest": holdout,

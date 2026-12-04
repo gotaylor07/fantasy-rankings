@@ -146,5 +146,16 @@ class PedigreeTests(unittest.TestCase):
         self.assertGreater(first[0], later[0])
 
 
+class RisingStarTests(unittest.TestCase):
+    def test_young_first_round_pick_with_a_top8_season(self):
+        from rankings.claude import dynasty
+        f = {"age": 26.0}          # age at the start of next season: 25 this season
+        self.assertEqual(dynasty.rising_premium("QB", f, 7, 1), dynasty.STAR_PREMIUM)
+        self.assertEqual(dynasty.rising_premium("QB", f, 7, 40), 0.0)        # not a first-round pick
+        self.assertEqual(dynasty.rising_premium("QB", f, 12, 1), 0.0)        # no top-8 season
+        self.assertEqual(dynasty.rising_premium("QB", f, 2, 1), 0.0)         # already a star
+        self.assertEqual(dynasty.rising_premium("QB", {"age": 28.5}, 7, 1), 0.0)   # 27.5 this season: too old
+
+
 if __name__ == "__main__":
     unittest.main()

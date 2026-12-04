@@ -1836,7 +1836,9 @@ function renderClaude() {
       }
       if (r.star) {
         const st = el('span', 'cl-star', '★');
-        st.title = `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;
+        st.title = r.rising
+          ? `Rising star: a first-round pick with a top-${r.best} ${posLabel(clPos)} season in the last three years (points per game), 26 or younger. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
+          : `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;
         st.setAttribute('aria-label', st.title);
         const link = c.querySelector('.plink');
         if (link) link.after(st); else c.appendChild(st);
