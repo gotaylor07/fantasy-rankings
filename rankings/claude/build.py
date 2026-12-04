@@ -17,7 +17,7 @@ from datetime import date
 from . import db as DB
 from . import dynasty as DY
 from . import tuning
-from .features import C, SKILL, Index, feature_names, vector
+from .features import C, SKILL, Index, _f, feature_names, vector
 from .model import Ridge, spearman
 
 POSITIONS = SKILL + ("K", "DEF")
@@ -450,10 +450,34 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             star = DY.star_premium(pos, f, best) if f else 0.0
             ranked = [star_ranks[(sid, y)] for y in (season, season - 1, season - 2) if (sid, y) in star_ranks][:2]
             rising = DY.rising_premium(pos, f, best, drafted[1] if drafted else None, ranked) if f and not star else 0.0
-            star = star or rising
+            win = DY.win_now_premium(pos, f, ranked) if f else 0.0
+            kind = "star" if star else "rising" if rising else "win" if win else None
+            star = max(star, rising, win)
+            # Running backs who've lost the job back to a healthy teammate (dynasty.backup_factor).
+            backup = None
+            if pos == "RB" and f:
+                mine = [g for g in index.games.get(sid, []) if g[0] == season]
+                snap = lambda r: _f(r, "off_snp") / _f(r, "tm_off_snp") if _f(r, "tm_off_snp") else 0.0
+                if len(mine) >= 7:
+                    earlier = sum(snap(r) for _, _, r in mine[:-4]) / len(mine[:-4])
+                    late = sum(snap(r) for _, _, r in mine[-4:]) / 4
+                    touch = lambda r: _f(r, "rush_att") + _f(r, "rec_tgt")
+                    my_touches = sum(touch(r) for _, _, r in mine[-4:]) / 4
+                    mates = []
+                    for o, op in P.items():
+                        if o != sid and op.get("p") == "RB" and op.get("t") == team and op.get("i") not in NO_PLAY:
+                            og = [g for g in index.games.get(o, []) if g[0] == season][-4:]
+                            if og:
+                                mates.append((sum(touch(r) for _, _, r in og) / len(og), op.get("n")))
+                    top = max(mates) if mates else (0.0, None)
+                    factor = DY.backup_factor(earlier, late, my_touches, top[0])
+                    if factor < 1.0:
+                        backup = {"from": round(100 * earlier), "to": round(100 * late), "behind": top[1], "cut": round(100 * (1 - factor))}
+                        points *= factor
             val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
-                                  "points": round(points), "star": star or None, "best": best, "rising": bool(rising),
+                                  "points": round(points), "star": star or None, "best": best, "rising": kind == "rising",
+                                  "kind": kind, "backup": backup, "recent": ranked,
                                   "injury": injury,
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]) if f else None,
@@ -495,6 +519,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
                                    "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. Rising stars "
                                    "(first-round picks 26 or younger with a top-8 season and a top-12 average over their last two) get the same. "
+                                   "⚡ Proven producers (top 8, top 5 at TE, in each of their last two seasons, 30 or younger) get 35% for helping "
+                                   "win now. Running backs who've lost the job back to a healthy teammate are valued as backups. "
                                    "One injury-shortened season isn't held against a player; two or more in three years is. "
                                    "Young drafted players blend in what their draft slot has historically scored, counting less as they play."},
         "accuracy": accuracy,

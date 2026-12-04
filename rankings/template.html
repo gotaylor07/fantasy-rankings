@@ -1829,6 +1829,7 @@ function renderClaude() {
     const starName = r => {
       const c = clName(r, null, r.qb ? `QB next season: ${r.qb}` : null);
       c.appendChild(el('div', 'cl-sub m-only', `Next 5 seasons: ${r.path.join(' · ')}`));   // phones: the path column moves here
+      if (r.backup) c.appendChild(el('div', 'cl-sub', `Backup now: snaps down from ${r.backup.from}% to ${r.backup.to}%${r.backup.behind ? ` behind ${r.backup.behind}` : ''} (value −${r.backup.cut}%)`));
       if (r.injury === 'prone') c.appendChild(el('div', 'cl-sub', 'Injury-prone: missed significant time in 2+ of the last 3 seasons'));
       else if (r.injury === 'one-off') c.appendChild(el('div', 'cl-sub', 'One injury-shortened season not held against him'));
       if (r.draft && r.draft.w > 0) {
@@ -1837,8 +1838,10 @@ function renderClaude() {
         c.appendChild(dl);
       }
       if (r.star) {
-        const st = el('span', 'cl-star', '★');
-        st.title = r.rising
+        const st = el('span', 'cl-star', r.kind === 'win' ? '⚡' : '★');
+        st.title = r.kind === 'win'
+          ? `Proven producer: top ${clPos === 'TE' ? 5 : 8} at ${posLabel(clPos)} in each of his last two seasons (#${(r.recent || []).join(' and #')}), helping teams win now. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
+          : r.rising
           ? `Rising star: a first-round pick with a top-${r.best} ${posLabel(clPos)} season in the last three years (points per game) and a top-12 average over his last two, 26 or younger. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
           : `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;
         st.setAttribute('aria-label', st.title);

@@ -185,5 +185,21 @@ class InjuryHistoryTests(unittest.TestCase):
         self.assertEqual(dynasty.rising_premium("QB", f, 5, 2, [5, 21]), 0.0)   # one hot year after a poor one
 
 
+class ValueRuleTests(unittest.TestCase):
+    def test_backup_factor(self):
+        from rankings.claude import dynasty
+        self.assertAlmostEqual(dynasty.backup_factor(0.69, 0.51, 12.8, 17.5), 0.51 / 0.69)   # fill-in, starter back
+        self.assertEqual(dynasty.backup_factor(0.69, 0.51, 18.0, 12.0), 1.0)                 # he still leads in touches
+        self.assertEqual(dynasty.backup_factor(0.40, 0.25, 5.0, 15.0), 1.0)                  # never had a real role
+        self.assertEqual(dynasty.backup_factor(0.90, 0.20, 3.0, 20.0), dynasty.BACKUP_FLOOR)
+
+    def test_win_now_premium(self):
+        from rankings.claude import dynasty
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 28.2}, [8, 6]), dynasty.WIN_NOW_PREMIUM)
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 28.2}, [8]), 0.0)          # needs two seasons
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 28.2}, [12, 6]), 0.0)
+        self.assertEqual(dynasty.win_now_premium("QB", {"age": 35.0}, [2, 3]), 0.0)       # 34 this season
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -363,6 +363,44 @@ def injury_history(shares: dict) -> tuple:
     return None, None
 
 
+# Win-now value: players who have produced at a high level two years running (top 8, top 5 at TE, in each of their last
+# two ranked seasons) and are 30 or younger. Fantasy managers pay for players who win them games now and next year,
+# even past the age where the curve says decline starts (e.g. James Cook at 27, Christian McCaffrey at 30). A
+# valuation choice, not a prediction: in history, RBs with a top-6 season at 26-28 kept 60-82% of their scoring over
+# the next three years. It doesn't stack with the star premium (the larger one applies); it fades over age 30-33.
+WIN_NOW_TOP = {"QB": 8, "RB": 8, "WR": 8, "TE": 5}
+WIN_NOW_PREMIUM = 0.35
+WIN_NOW_AGE = 30.0     # full through this age at the start of the season
+WIN_NOW_FADE = 3
+
+
+def win_now_premium(pos: str, f: dict, recent_ranks) -> float:
+    """Share added for a proven producer: top-N in each of his last two ranked seasons (0 otherwise)."""
+    if not recent_ranks or len(recent_ranks) < 2 or max(recent_ranks) > WIN_NOW_TOP[pos]:
+        return 0.0
+    age_now = f["age"] - 1
+    fade = 1.0 - min(1.0, max(0.0, age_now - WIN_NOW_AGE) / WIN_NOW_FADE)
+    return round(WIN_NOW_PREMIUM * fade, 3)
+
+
+# Displaced running backs: a back whose snap share over his last four games has fallen well below his share earlier in
+# the season while a healthy teammate gets more touches (carries + targets) than him over those games (a fill-in starter
+# whose starter is back; snaps can be close in a committee, touches show who leads) is valued as the backup he
+# now is: his value shrinks in proportion to the drop, by at most BACKUP_FLOOR. A rule the user asked for.
+BACKUP_DROP = 0.8      # late share at most 80% of earlier...
+BACKUP_LATE = 0.6      # ...and under 60% of snaps
+BACKUP_EARLIER = 0.5   # he had a real role earlier (50%+ of snaps)
+BACKUP_FLOOR = 0.6
+
+
+def backup_factor(earlier: float, late: float, touches: float, teammate_touches: float) -> float:
+    """Multiplier on a running back's value (1.0 unless he's been displaced). earlier/late: snap shares;
+    touches: his carries + targets per game over the last four games, and the top healthy teammate's."""
+    if earlier < BACKUP_EARLIER or late > BACKUP_LATE or late > BACKUP_DROP * earlier or teammate_touches <= touches:
+        return 1.0
+    return max(BACKUP_FLOOR, late / earlier)
+
+
 def star_premium(pos: str, f: dict, best_rank) -> float:
     """Share added to a player's dynasty value for being a star with prime years ahead (0 if he isn't one)."""
     if best_rank is None or best_rank > STAR_TOP:
