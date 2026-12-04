@@ -306,15 +306,39 @@ def season_ranks(index, lines, seasons) -> dict:
 RISING_TOP = {"QB": 8, "RB": 8, "WR": 8, "TE": 5}
 RISING_PICK = 32       # first round
 RISING_MAX_AGE = 26.0  # his age at the start of this season
+RISING_STEADY = 12     # ...and his last two ranked seasons must average this rank or better: proven, not one hot year
 
 
-def rising_premium(pos: str, f: dict, best_rank, pick) -> float:
-    """Share added for a rising star (0 if he isn't one, or is already a star)."""
+def rising_premium(pos: str, f: dict, best_rank, pick, recent_ranks=None) -> float:
+    """Share added for a rising star (0 if he isn't one, or is already a star). recent_ranks: his ranks in his two most
+    recent seasons with enough games to be ranked (an injury-shortened season is skipped, not held against him)."""
     if best_rank is None or best_rank <= STAR_TOP or best_rank > RISING_TOP[pos] or not pick or pick > RISING_PICK:
+        return 0.0
+    if recent_ranks and sum(recent_ranks) / len(recent_ranks) > RISING_STEADY:
         return 0.0
     if f["age"] - 1 > RISING_MAX_AGE:   # f["age"] is his age at the start of next season
         return 0.0
     return STAR_PREMIUM
+
+
+# Injuries. A single injury-shortened season (under 75% of his team's games) in the last three isn't held against a
+# player: his projected games come from his healthy seasons. A player who missed that much in two or more of the last
+# three is injury-prone, and his history stands. A valuation choice the user asked for: in the 2017-2021 backtest,
+# players returning from one big injury did play fewer games than projected, but one injury doesn't make a player
+# injury-prone (e.g. Malik Nabers), and guessing he'll get hurt again shouldn't cut his value.
+INJURY_SHARE = 0.75
+
+
+def injury_history(shares: dict) -> tuple:
+    """(kind, healthy share) from {season: share of team games played} for his last three seasons:
+    kind is "one-off" (one short season), "prone" (two or more), or None."""
+    short = [y for y, v in shares.items() if v < INJURY_SHARE]
+    others = [v for y, v in shares.items() if v >= INJURY_SHARE]
+    if len(short) == 1 and others:   # needs a healthy season to measure against (not a rookie's partial year)
+        return "one-off", sum(others) / len(others)
+    if len(short) >= 2:
+        return "prone", None
+    return None, None
 
 
 def star_premium(pos: str, f: dict, best_rank) -> float:

@@ -170,5 +170,20 @@ class TailTests(unittest.TestCase):
         self.assertGreater(sum(young), sum(old))
 
 
+class InjuryHistoryTests(unittest.TestCase):
+    def test_one_off_vs_injury_prone(self):
+        from rankings.claude import dynasty
+        self.assertEqual(dynasty.injury_history({2024: 0.94, 2025: 0.25, 2026: 1.0}), ("one-off", 0.97))
+        self.assertEqual(dynasty.injury_history({2024: 0.5, 2025: 0.6, 2026: 1.0})[0], "prone")
+        self.assertEqual(dynasty.injury_history({2026: 0.5}), (None, None))      # a rookie's partial year
+        self.assertEqual(dynasty.injury_history({2025: 1.0, 2026: 0.9}), (None, None))
+
+    def test_rising_star_needs_a_steady_two_years(self):
+        from rankings.claude import dynasty
+        f = {"age": 26.0}
+        self.assertEqual(dynasty.rising_premium("QB", f, 7, 1, [7, 7]), dynasty.STAR_PREMIUM)
+        self.assertEqual(dynasty.rising_premium("QB", f, 5, 2, [5, 21]), 0.0)   # one hot year after a poor one
+
+
 if __name__ == "__main__":
     unittest.main()

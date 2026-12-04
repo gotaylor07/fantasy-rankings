@@ -396,7 +396,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         if pos in SKILL and (dyn_lines.get(sid) or young_pick):
             L = dyn_lines.get(sid) or {}
             nq = qbs.next_season(team) if pos != "QB" else None
-            f, model_pts, path, tail = None, [0.0] * DY.YEARS, None, []
+            f, model_pts, path, tail, injury = None, [0.0] * DY.YEARS, None, [], None
             if L:
                 last = max(L)
                 # A latest season of only a few games (hurt early) says little: build on his last real season,
@@ -412,6 +412,22 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                     share = (L[season]["gp"] / now) if season in L else 0.0
                     f["avail"] = min(1.0, share)
                     f["avail3"] = (2 * f["avail3"] + f["avail"]) / 3
+                # One injury-shortened season isn't held against him (dynasty.injury_history); injury-prone history stands.
+                shares = {}
+                for y in range(max(min(L), season - 2), season + 1):
+                    tg_y = len([g for g in index.team_games.get((L[y]["team"] if y in L else team), []) if g[0] == y]) or (DB.weeks_in(y) - 1)
+                    gp_y = L[y]["gp"] if y in L else 0
+                    if pos == "QB" and y in L:   # a QB who didn't start the games he played lost the job, not his health
+                        started = sum(1 for (a_, w_) in index.team_games.get(L[y]["team"], []) if a_ == y and index.starter.get((y, w_, L[y]["team"])) == sid)
+                        if started < 0.9 * gp_y:
+                            continue
+                    shares[y] = min(1.0, gp_y / tg_y)
+                injury, healthy = DY.injury_history(shares)
+                if injury == "one-off":
+                    f["avail"] = max(f["avail"], healthy)
+                    f["avail3"] = max(f["avail3"], healthy)
+                    if pos == "QB":
+                        f["starts"] = max(f["starts"], healthy)
                 if pos == "QB" and qbs.next_season(team) == sid:
                     f["starts"] = 1.0   # his team's expected starter next season (QBSituation), even if hurt now
                 path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
@@ -432,11 +448,13 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
             best = min(ranks) if ranks else None
             star = DY.star_premium(pos, f, best) if f else 0.0
-            rising = DY.rising_premium(pos, f, best, drafted[1] if drafted else None) if f and not star else 0.0
+            ranked = [star_ranks[(sid, y)] for y in (season, season - 1, season - 2) if (sid, y) in star_ranks][:2]
+            rising = DY.rising_premium(pos, f, best, drafted[1] if drafted else None, ranked) if f and not star else 0.0
             star = star or rising
             val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
                                   "points": round(points), "star": star or None, "best": best, "rising": bool(rising),
+                                  "injury": injury,
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]) if f else None,
                                   "next": round(seasons_pts[0]),
@@ -476,7 +494,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
                                    "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. Rising stars "
-                                   "(first-round picks 26 or younger with a top-8 season) get the same. "
+                                   "(first-round picks 26 or younger with a top-8 season and a top-12 average over their last two) get the same. "
+                                   "One injury-shortened season isn't held against a player; two or more in three years is. "
                                    "Young drafted players blend in what their draft slot has historically scored, counting less as they play."},
         "accuracy": accuracy,
         "backtest": holdout,
