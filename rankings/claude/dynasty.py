@@ -266,5 +266,39 @@ def project(models, pos, f: dict, qb_next: float | None = None) -> list:
     return out
 
 
+# Star premium: a valuation choice, not a prediction (it can't be backtested, and tests showed the data doesn't support
+# boosting players' projections). Dynasty managers pay extra for players who have shown elite seasons and still have
+# their prime ahead, because top-tier weeks win titles; this adds that on top of projected points.
+STAR_PREMIUM = 0.20   # +20% for a star: a top-3 season at his position (points per game, QB effect removed) in the last three
+STAR_TOP = 3
+PRIME_END = {"QB": 32, "RB": 26, "WR": 28, "TE": 28}   # where each position's age curve starts to fall
+STAR_FADE = 4         # the premium shrinks to nothing over this many years past the end of his prime
+
+
+def season_ranks(index, lines, seasons) -> dict:
+    """{(pid, season): rank at his position by points per game}: 8+ games, or 6+ for the season in progress."""
+    out = {}
+    current = max(seasons)
+    for s in seasons:
+        by = defaultdict(list)
+        for pid, L in lines.items():
+            x = L.get(s)
+            if x and x["gp"] >= (6 if s == current else 8):
+                by[index.pos_of.get(pid)].append((x["ppg"], pid))
+        for pos, v in by.items():
+            for i, (_, pid) in enumerate(sorted(v, reverse=True), 1):
+                out[(pid, s)] = i
+    return out
+
+
+def star_premium(pos: str, f: dict, best_rank) -> float:
+    """Share added to a player's dynasty value for being a star with prime years ahead (0 if he isn't one)."""
+    if best_rank is None or best_rank > STAR_TOP:
+        return 0.0
+    age_now = f["age"] - 1            # f["age"] is his age next season
+    youth = 1.0 - min(1.0, max(0.0, age_now - PRIME_END[pos]) / STAR_FADE)
+    return round(STAR_PREMIUM * youth, 3)
+
+
 def value(path: list, games_per_season: int = 17) -> float:
     return sum(DISCOUNT ** (k - 1) * games_per_season * g * ppg for k, ppg, g in path)

@@ -147,6 +147,7 @@ td.wrap{white-space:normal;min-width:160px}
 .cl-diff{font-size:11px;margin-left:4px}
 .cl-path{font-size:12px;color:var(--muted);white-space:nowrap}
 .cl-win{font-weight:700}
+.cl-star{color:#f5b301;font-size:12px;line-height:1;cursor:help}
 .bad{color:var(--bad)}
 td.good b,td.bad b{color:inherit}
 .plink{border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:0;cursor:pointer;text-align:left}
@@ -1825,9 +1826,21 @@ function renderClaude() {
       td(r.ppg.toFixed(1)), ...(po ? [td(r.playoff != null ? r.playoff.toFixed(1) : '–', 'muted')] : []), clConsensus(r),
     ]));
   } else {
-    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', '', 'Next 5 yrs'], ['Availability', '', 'Avail.'], ['QB next season', 'l m-hide'], ['Consensus', '', 'Cons.']], rows, r => [
-      td(r.rank, 'rank'), clName(r, null, r.qb ? `QB next season: ${r.qb}` : null), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
-      td(r.path.join(' → '), 'cl-path'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted m-hide'), clConsensus(r),
+    const starName = r => {
+      const c = clName(r, null, r.qb ? `QB next season: ${r.qb}` : null);
+      c.appendChild(el('div', 'cl-sub m-only', `Next 5 seasons: ${r.path.join(' · ')}`));   // phones: the path column moves here
+      if (r.star) {
+        const st = el('span', 'cl-star', '★');
+        st.title = `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;
+        st.setAttribute('aria-label', st.title);
+        const link = c.querySelector('.plink');
+        if (link) link.after(st); else c.appendChild(st);
+      }
+      return c;
+    };
+    body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Age', ''], ['Value', ''], ['Next 5 seasons (pts)', 'm-hide'], ['Availability', '', 'Avail.'], ['QB next season', 'l m-hide'], ['Consensus', '', 'Cons.']], rows, r => [
+      td(r.rank, 'rank'), starName(r), td(r.age ? r.age.toFixed(1) : '–', 'muted'), td(r.value.toLocaleString(), 'avg'),
+      td(r.path.join(' → '), 'cl-path m-hide'), td(r.avail + '%', 'muted'), td(r.qb || (clPos === 'QB' ? '' : '–'), 'l muted m-hide'), clConsensus(r),
     ]));
   }
   const m = CL.model || {};

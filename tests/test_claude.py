@@ -118,5 +118,17 @@ class TuningTests(unittest.TestCase):
         self.assertNotIn("opp_def", off)
 
 
+class StarTests(unittest.TestCase):
+    def test_star_premium_needs_a_top3_season_and_fades_with_age(self):
+        from rankings.claude import dynasty
+        young = {"age": 24.0}      # age next season
+        self.assertEqual(dynasty.star_premium("WR", young, 2), dynasty.STAR_PREMIUM)
+        self.assertEqual(dynasty.star_premium("WR", young, 4), 0.0)       # not a top-3 season
+        self.assertEqual(dynasty.star_premium("WR", young, None), 0.0)
+        self.assertEqual(dynasty.star_premium("WR", {"age": 31.0}, 1), round(dynasty.STAR_PREMIUM / 2, 3))   # 2 years past prime
+        self.assertEqual(dynasty.star_premium("WR", {"age": 34.0}, 1), 0.0)
+        self.assertEqual(dynasty.star_premium("QB", {"age": 31.0}, 1), dynasty.STAR_PREMIUM)   # QBs' prime runs longer
+
+
 if __name__ == "__main__":
     unittest.main()

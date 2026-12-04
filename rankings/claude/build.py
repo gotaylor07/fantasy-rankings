@@ -322,6 +322,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
 
     dyn_models = DY.train(index, lines, years_exp, season)
     dyn_lines = lines
+    star_ranks = DY.season_ranks(index, dyn_lines, [season - 2, season - 1, season])
     qbs = QBSituation(P, index, season, week, games, depth or {}, player_data.get("espn_ids") or {})
     cons_w, cons_r = _consensus(types, "week"), _consensus(types, "ros")
     week_rows, ros_rows, dyn_rows = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -387,8 +388,13 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                 f["avail3"] = (2 * f["avail3"]) / 3
             nq = qbs.next_season(team) if pos != "QB" else None
             path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
-            val = DY.value(path) + ros_total
+            points = DY.value(path) + ros_total
+            ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
+            best = min(ranks) if ranks else None
+            star = DY.star_premium(pos, f, best)
+            val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
+                                  "points": round(points), "star": star or None, "best": best,
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]), "next": round(17 * path[0][1] * path[0][2]),
                                   "path": [round(17 * ppg * g) for k, ppg, g in path], "cons": None,
@@ -423,6 +429,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                     "description": "Expected full-PPR points over the next five seasons (each later season counts for less), "
                                    "from production with his QB's effect taken out, usage, age and injury history, learned from how "
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
+                                   "★ Stars (a top-3 season at the position in the last three, with prime years ahead) get a 20% premium, "
+                                   "as dynasty managers pay extra for top-tier players; it fades as they age out of their prime. "
                                    "Players who haven't played an NFL game yet aren't ranked."},
         "accuracy": accuracy,
         "backtest": holdout,
