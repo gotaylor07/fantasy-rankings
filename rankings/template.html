@@ -1840,7 +1840,10 @@ function renderClaude() {
       if (r.star) {
         const st = el('span', 'cl-star', r.kind === 'win' ? '⚡' : '★');
         st.title = r.kind === 'win'
-          ? `Proven producer: top ${clPos === 'TE' ? 5 : 8} at ${posLabel(clPos)} in each of his last two seasons (#${(r.recent || []).join(' and #')}), helping teams win now. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
+          ? (r.moved
+            ? `Proven producer: #${(r.recent || [])[0]} at ${posLabel(clPos)} with his new team, so his seasons elsewhere (#${(r.recent || []).slice(1).join(', #')}) aren't held against him; helping teams win now.`
+            : `Proven producer: top ${clPos === 'TE' ? 5 : 8} at ${posLabel(clPos)} in his latest season and at least two of his last three (#${(r.recent || []).join(', #')}), helping teams win now.`)
+            + ` Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
           : r.rising
           ? `Rising star: a first-round pick with a top-${r.best} ${posLabel(clPos)} season in the last three years (points per game) and a top-12 average over his last two, 26 or younger. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`
           : `Star: a top-${r.best === 1 ? '1' : '3'} ${posLabel(clPos)} season in the last three years (points per game), with prime years ahead. Dynasty value +${Math.round(100 * r.star)}% (${r.points.toLocaleString()} projected points).`;

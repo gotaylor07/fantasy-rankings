@@ -448,9 +448,14 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
             best = min(ranks) if ranks else None
             star = DY.star_premium(pos, f, best) if f else 0.0
-            ranked = [star_ranks[(sid, y)] for y in (season, season - 1, season - 2) if (sid, y) in star_ranks][:2]
+            ranked_y = [y for y in (season, season - 1, season - 2) if (sid, y) in star_ranks]
+            ranked3 = [star_ranks[(sid, y)] for y in ranked_y]
+            ranked = ranked3[:2]
             rising = DY.rising_premium(pos, f, best, drafted[1] if drafted else None, ranked) if f and not star else 0.0
-            win = DY.win_now_premium(pos, f, ranked) if f else 0.0
+            # Changed teams: his latest ranked season is with his current team and the earlier ones were elsewhere.
+            new_team = bool(ranked_y) and L.get(ranked_y[0], {}).get("team") == team and \
+                all(L.get(y, {}).get("team") != team for y in ranked_y[1:])
+            win = DY.win_now_premium(pos, f, ranked3, new_team) if f else 0.0
             kind = "star" if star else "rising" if rising else "win" if win else None
             star = max(star, rising, win)
             # Running backs who've lost the job back to a healthy teammate (dynasty.backup_factor).
@@ -458,26 +463,35 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             if pos == "RB" and f:
                 mine = [g for g in index.games.get(sid, []) if g[0] == season]
                 snap = lambda r: _f(r, "off_snp") / _f(r, "tm_off_snp") if _f(r, "tm_off_snp") else 0.0
-                if len(mine) >= 7:
-                    earlier = sum(snap(r) for _, _, r in mine[:-4]) / len(mine[:-4])
-                    late = sum(snap(r) for _, _, r in mine[-4:]) / 4
-                    touch = lambda r: _f(r, "rush_att") + _f(r, "rec_tgt")
-                    my_touches = sum(touch(r) for _, _, r in mine[-4:]) / 4
-                    mates = []
-                    for o, op in P.items():
-                        if o != sid and op.get("p") == "RB" and op.get("t") == team and op.get("i") not in NO_PLAY:
-                            og = [g for g in index.games.get(o, []) if g[0] == season][-4:]
-                            if og:
-                                mates.append((sum(touch(r) for _, _, r in og) / len(og), op.get("n")))
-                    top = max(mates) if mates else (0.0, None)
-                    factor = DY.backup_factor(earlier, late, my_touches, top[0])
-                    if factor < 1.0:
-                        backup = {"from": round(100 * earlier), "to": round(100 * late), "behind": top[1], "cut": round(100 * (1 - factor))}
-                        points *= factor
+                touch = lambda r: _f(r, "rush_att") + _f(r, "rec_tgt")
+                avg = lambda f_, gs: sum(f_(r) for _, _, r in gs) / len(gs)
+                mates = []
+                for o, op in P.items():
+                    if o != sid and op.get("p") == "RB" and op.get("t") == team and op.get("i") not in NO_PLAY:
+                        og = [g for g in index.games.get(o, []) if g[0] == season]
+                        if og:
+                            mates.append((avg(touch, og[-4:]), op.get("n"), {g[1]: g[2] for g in og}))
+                top = max(mates, key=lambda m: m[0]) if mates else None
+                factor, earlier, late = 1.0, 0.0, 0.0
+                if top and mine:
+                    with_ = [g for g in mine if g[1] in top[2]]
+                    without = [g for g in mine if g[1] not in top[2]]
+                    if len(without) >= 2 and len(with_) >= 2 and mine[-1][1] in top[2]:
+                        # The teammate missed games and is back: his role alongside him vs while he was out.
+                        both = with_[-4:]
+                        earlier, late = avg(snap, without), avg(snap, both)
+                        factor = DY.backup_factor(earlier, late, avg(touch, both),
+                                                  sum(touch(top[2][g[1]]) for g in both) / len(both))
+                    elif len(mine) >= 7:
+                        earlier, late = avg(snap, mine[:-4]), avg(snap, mine[-4:])
+                        factor = DY.backup_factor(earlier, late, avg(touch, mine[-4:]), top[0])
+                if factor < 1.0:
+                    backup = {"from": round(100 * earlier), "to": round(100 * late), "behind": top[1], "cut": round(100 * (1 - factor))}
+                    points *= factor
             val = points * (1 + star)
             dyn_rows[pos].append({"sid": sid, "name": p.get("n"), "team": team, "value": round(val),
                                   "points": round(points), "star": star or None, "best": best, "rising": kind == "rising",
-                                  "kind": kind, "backup": backup, "recent": ranked,
+                                  "kind": kind, "backup": backup, "recent": ranked3 if kind == "win" else ranked, "moved": kind == "win" and new_team and sum(1 for r_ in ranked3 if r_ <= DY.WIN_NOW_TOP[pos]) < 2,
                                   "injury": injury,
                                   "age": round(index.age(sid, date.today()) or 0, 1) or None,
                                   "avail": round(100 * f["avail3"]) if f else None,
@@ -519,8 +533,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "
                                    "as dynasty managers pay extra for young top-tier players; it fades to nothing by 32. Rising stars "
                                    "(first-round picks 26 or younger with a top-8 season and a top-12 average over their last two) get the same. "
-                                   "⚡ Proven producers (top 8, top 5 at TE, in each of their last two seasons, 30 or younger) get 35% for helping "
-                                   "win now. Running backs who've lost the job back to a healthy teammate are valued as backups. "
+                                   "⚡ Proven producers (top 8, top 5 at TE, in their latest season and two of their last three, or top 3 with a new team; "
+                                   "30 or younger) get 35% for helping win now. Running backs who've lost the job back to a healthy teammate are valued as backups. "
                                    "One injury-shortened season isn't held against a player; two or more in three years is. "
                                    "Young drafted players blend in what their draft slot has historically scored, counting less as they play."},
         "accuracy": accuracy,

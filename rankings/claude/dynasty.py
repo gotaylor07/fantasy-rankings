@@ -363,20 +363,29 @@ def injury_history(shares: dict) -> tuple:
     return None, None
 
 
-# Win-now value: players who have produced at a high level two years running (top 8, top 5 at TE, in each of their last
-# two ranked seasons) and are 30 or younger. Fantasy managers pay for players who win them games now and next year,
-# even past the age where the curve says decline starts (e.g. James Cook at 27, Christian McCaffrey at 30). A
-# valuation choice, not a prediction: in history, RBs with a top-6 season at 26-28 kept 60-82% of their scoring over
+# Win-now value: proven producers who are top 8 (top 5 at TE) in their latest ranked season and in at least two of their
+# last three, and are 30 or younger. Fantasy managers pay for players who win them games now and next year, even past
+# the age where the curve says decline starts (e.g. James Cook at 27, Christian McCaffrey at 30), and one down year
+# between top seasons (CeeDee Lamb's 2025) doesn't undo that. A player who changed teams and is top 3 with his new team
+# qualifies on that alone: his seasons in a worse situation elsewhere aren't held against him (Kenneth Walker in KC).
+# A valuation choice, not a prediction: in history, RBs with a top-6 season at 26-28 kept 60-82% of their scoring over
 # the next three years. It doesn't stack with the star premium (the larger one applies); it fades over age 30-33.
 WIN_NOW_TOP = {"QB": 8, "RB": 8, "WR": 8, "TE": 5}
 WIN_NOW_PREMIUM = 0.35
 WIN_NOW_AGE = 30.0     # full through this age at the start of the season
 WIN_NOW_FADE = 3
+WIN_NOW_NEW_TEAM = 3   # rank needed with a new team when his earlier ranked seasons were all elsewhere
 
 
-def win_now_premium(pos: str, f: dict, recent_ranks) -> float:
-    """Share added for a proven producer: top-N in each of his last two ranked seasons (0 otherwise)."""
-    if not recent_ranks or len(recent_ranks) < 2 or max(recent_ranks) > WIN_NOW_TOP[pos]:
+def win_now_premium(pos: str, f: dict, recent_ranks, new_team: bool = False) -> float:
+    """Share added for a proven producer (0 otherwise). recent_ranks: his last three ranked seasons, latest first.
+    new_team: his latest ranked season is his first with his current team."""
+    top = WIN_NOW_TOP[pos]
+    if not recent_ranks or recent_ranks[0] > top:
+        return 0.0
+    proven = sum(1 for r in recent_ranks[:3] if r <= top) >= 2
+    moved = new_team and len(recent_ranks) >= 2 and recent_ranks[0] <= WIN_NOW_NEW_TEAM
+    if not (proven or moved):
         return 0.0
     age_now = f["age"] - 1
     fade = 1.0 - min(1.0, max(0.0, age_now - WIN_NOW_AGE) / WIN_NOW_FADE)
@@ -386,7 +395,9 @@ def win_now_premium(pos: str, f: dict, recent_ranks) -> float:
 # Displaced running backs: a back whose snap share over his last four games has fallen well below his share earlier in
 # the season while a healthy teammate gets more touches (carries + targets) than him over those games (a fill-in starter
 # whose starter is back; snaps can be close in a committee, touches show who leads) is valued as the backup he
-# now is: his value shrinks in proportion to the drop, by at most BACKUP_FLOOR. A rule the user asked for.
+# now is: his value shrinks in proportion to the drop, by at most BACKUP_FLOOR. When that teammate missed games and is
+# back, build.py compares his role in their last four games together with the games the teammate missed instead, so a
+# fill-in drops as soon as the starter returns (Emmett Johnson behind Kenneth Walker). A rule the user asked for.
 BACKUP_DROP = 0.8      # late share at most 80% of earlier...
 BACKUP_LATE = 0.6      # ...and under 60% of snaps
 BACKUP_EARLIER = 0.5   # he had a real role earlier (50%+ of snaps)

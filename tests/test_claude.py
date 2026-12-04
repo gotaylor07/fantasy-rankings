@@ -199,6 +199,11 @@ class ValueRuleTests(unittest.TestCase):
         self.assertEqual(dynasty.win_now_premium("RB", {"age": 28.2}, [8]), 0.0)          # needs two seasons
         self.assertEqual(dynasty.win_now_premium("RB", {"age": 28.2}, [12, 6]), 0.0)
         self.assertEqual(dynasty.win_now_premium("QB", {"age": 35.0}, [2, 3]), 0.0)       # 34 this season
+        self.assertEqual(dynasty.win_now_premium("WR", {"age": 28.7}, [3, 14, 6]), dynasty.WIN_NOW_PREMIUM)  # one down year
+        self.assertEqual(dynasty.win_now_premium("WR", {"age": 28.7}, [14, 3, 6]), 0.0)   # must be top 8 now
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 27.1}, [2, 31, 13], new_team=True), dynasty.WIN_NOW_PREMIUM)
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 27.1}, [2, 31, 13]), 0.0)
+        self.assertEqual(dynasty.win_now_premium("RB", {"age": 27.1}, [6, 31], new_team=True), 0.0)   # top 3 with the new team
 
 
 if __name__ == "__main__":
