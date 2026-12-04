@@ -36,7 +36,8 @@ HORIZONS = 4
 DISCOUNT = 0.85
 HINGES = (24, 26, 29, 32, 35)   # the age effect on games played can bend at each of these, learned per position
 FEATURES = ["ppg", "ppg_prev", "peak", "elite", "young_elite", "snap", "tgt_sh", "rush_sh", "pass_att",
-            "exp", "avail", "avail3", "ahead", "ahead_ppg", "ahead_peak", "ahead_elite", "age", "starts", "ahead_starts"] + \
+            "exp", "avail", "avail3", "ahead", "ahead_ppg", "ahead_peak", "ahead_elite", "age", "starts", "ahead_starts",
+            "snap_late", "touch_late", "role_ppg"] + \
            [f"over{h}" for h in HINGES]
 # starts: for QBs, the share of his team's games he started. Games played alone can't tell an injured starter from a
 # benched backup; with this the games model learns that starters keep starting (2017-2021 test: QB 0.264 -> 0.267).
@@ -47,6 +48,7 @@ FEATURES = ["ppg", "ppg_prev", "peak", "elite", "young_elite", "snap", "tgt_sh",
 # (0.433 overall, vs 0.425 with age terms alone and 0.405 with the curve alone).
 PPG_FEATURES = ["ppg", "ppg_prev", "peak", "elite", "snap", "tgt_sh", "rush_sh", "pass_att", "exp", "avail", "avail3",
                 "ahead", "ahead_ppg", "ahead_peak", "aging", "ppg_x_aging", "peak_x_aging", "elite_x_aging",
+                "snap_late", "touch_late", "pts_late", "role_ppg",
                 "young_elite", "ahead_elite", "age"] + [f"over{h}" for h in HINGES]
 CURVE_AGES = (21, 37)        # ages the curve is measured over; outside them the nearest year's change carries on
 CURVE_MIN_GAMES = 40         # an age needs this many player-games of evidence (weighted) before its own change is used
@@ -167,10 +169,20 @@ def season_lines(index) -> dict:
                     agg["qb"] += q
                     qn += 1
             qb = agg["qb"] / qn if qn else 0.0
+            # His role at the end of the season (last four games): snap share and share of the team's carries + targets.
+            late = rows[-4:]
+            def share(r, mine, team_keys):
+                tt = index.team_tot.get((s, r[C["week"]], r[C["team"]]), {})
+                tot = sum(tt.get(k, 0) for k in team_keys)
+                return sum(_f(r, k) for k in mine) / tot if tot else 0.0
+            snap_late = sum(_f(r, "off_snp") / _f(r, "tm_off_snp") if _f(r, "tm_off_snp") else 0 for r in late) / len(late)
+            touch_late = sum(share(r, ("rush_att", "rec_tgt"), ("rush_att", "rec_tgt")) for r in late) / len(late)
+            pts_late = sum(r[C["pts"]] for r in late) / len(late)
             # Points per game as if with an average QB.
             out[pid][s] = {"gp": n, "ppg": agg["pts"] / n / qb_factor(pos, qb), "snap": agg["snap"] / n, "tgt_sh": agg["tgt_sh"] / n,
                            "rush_sh": agg["rush_sh"] / n, "pass_att": agg["pass_att"] / n,
-                           "qb": qb, "team": rows[-1][C["team"]]}
+                           "qb": qb, "team": rows[-1][C["team"]],
+                           "snap_late": snap_late, "touch_late": touch_late, "pts_late": pts_late / qb_factor(pos, qb)}
     return out
 
 
@@ -207,6 +219,16 @@ def state(index, lines, bars, pid, s, team_games: int, years_exp, on: date):
          "snap": cur["snap"], "tgt_sh": cur["tgt_sh"], "rush_sh": cur["rush_sh"], "pass_att": cur["pass_att"],
          "age": age if age is not None else 26.5,
          "exp": years_exp if years_exp is not None else s - first, "avail": avail, "avail3": avail3, "qb": cur["qb"]}
+    # Running backs' current role: snap share and share of team touches over his last four games, and what he'd score
+    # in that role at his efficiency (points per full share of snaps). Committees shift and a backup who filled in for
+    # a hurt starter loses the job when the starter is back. 2017-2021 test: RB 0.510 -> 0.522; it made the other
+    # positions worse, so it's for RBs only.
+    rb = pos == "RB"
+    f["snap_late"] = cur["snap_late"] if rb else 0.0
+    f["touch_late"] = cur["touch_late"] if rb else 0.0
+    f["pts_late"] = cur["pts_late"] if rb else 0.0
+    eff = cur["ppg"] / cur["snap"] if cur["snap"] > 0.05 else cur["ppg"]   # points per full share of snaps
+    f["role_ppg"] = min(40.0, eff * cur["snap_late"]) if rb else 0.0        # what he'd score in his current role
     tg = [g for g in index.team_games.get(cur["team"], []) if g[0] == s]
     f["starts"] = (sum(1 for (a, w) in tg if index.starter.get((a, w, cur["team"])) == pid) / len(tg)) if tg and pos == "QB" else 0.0
     return _ages(f)
