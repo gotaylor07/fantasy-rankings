@@ -392,5 +392,27 @@ def pedigree_weight(nfl_games: int, years_in: int) -> float:
     return PEDIGREE_GAMES / (PEDIGREE_GAMES + nfl_games)
 
 
+# Dynasty value looks past the five projected seasons: seasons 6-8 carry season 5 on along his position's age curve and
+# his games-played trend (later seasons counting less, as before). A five-year window cut off most of what makes a
+# 25-year-old valuable, his late-20s and early-30s seasons, while costing a 32-year-old little: the user wants young
+# good players valued above older ones who score about the same.
+TAIL_YEARS = 3
+
+
+def tail_points(models: dict, pos: str, f: dict, path: list) -> list:
+    """Points in each season after the projected ones: season 5 aged along the curve, games following their trend."""
+    if not path or len(path) < 2:
+        return []
+    k5, ppg5, g5 = path[-1]
+    g4 = path[-2][2]
+    trend = min(1.0, g5 / g4) if g4 > 0 else 0.0
+    age5 = f["age"] + k5 - 1                     # his age in the last projected season
+    out = []
+    for j in range(1, TAIL_YEARS + 1):
+        ppg = ppg5 * curve_change(models.get("curves", {}), pos, age5, age5 + j)
+        out.append(17 * ppg * g5 * trend ** j)
+    return out
+
+
 def value(path: list, games_per_season: int = 17) -> float:
     return sum(DISCOUNT ** (k - 1) * games_per_season * g * ppg for k, ppg, g in path)

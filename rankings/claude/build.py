@@ -396,7 +396,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
         if pos in SKILL and (dyn_lines.get(sid) or young_pick):
             L = dyn_lines.get(sid) or {}
             nq = qbs.next_season(team) if pos != "QB" else None
-            f, model_pts, path = None, [0.0] * DY.YEARS, None
+            f, model_pts, path, tail = None, [0.0] * DY.YEARS, None, []
             if L:
                 last = max(L)
                 # A latest season of only a few games (hurt early) says little: build on his last real season,
@@ -416,6 +416,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                     f["starts"] = 1.0   # his team's expected starter next season (QBSituation), even if hurt now
                 path = DY.project(dyn_models, pos, f, qbs.quality(nq) if nq else None)
                 model_pts = [17 * ppg * g for k, ppg, g in path]
+                tail = DY.tail_points(dyn_models, pos, f, path)
             # Draft pedigree: blend in what his draft slot has historically scored, counting less as he plays.
             w, prior = 0.0, None
             if young_pick and draft_curve:
@@ -425,7 +426,7 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
             # Only ever a lift: a high pick is valued like one until he shows otherwise, and a late pick who has
             # outplayed his slot keeps the value his play has earned.
             seasons_pts = [max(m, w * pr + (1 - w) * m) for pr, m in zip(prior, model_pts)] if prior else model_pts
-            points = sum(DY.DISCOUNT ** k * x for k, x in enumerate(seasons_pts)) + ros_total
+            points = sum(DY.DISCOUNT ** k * x for k, x in enumerate(seasons_pts + tail)) + ros_total
             if points <= 0:
                 continue
             ranks = [star_ranks[(sid, y)] for y in (season - 2, season - 1, season) if (sid, y) in star_ranks]
@@ -469,7 +470,8 @@ def build(season: int, week: int, player_data: dict, meta: dict, slate: dict, ty
                                "against its opponent (home or away) with the QB expected to start that week (an injured starter counts again "
                                "from his expected return), times the chance he plays (injury report now, injury history after)."},
         "dynasty": {"tab": "Dynasty", "rankings": out["dynasty"],
-                    "description": "Expected full-PPR points over the next five seasons (each later season counts for less), "
+                    "description": "Expected full-PPR points over the next five seasons, plus three more carried on along his age curve "
+                                   "(each later season counts for less), "
                                    "from production with his QB's effect taken out, usage, age and injury history, learned from how "
                                    "players really aged since 2012, then adjusted for the QB he's expected to have. "
                                    "★ Stars (a top-3 season at the position in the last three) get a 20% premium through age 28, "

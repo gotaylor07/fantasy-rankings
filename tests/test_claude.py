@@ -157,5 +157,18 @@ class RisingStarTests(unittest.TestCase):
         self.assertEqual(dynasty.rising_premium("QB", {"age": 28.5}, 7, 1), 0.0)   # 27.5 this season: too old
 
 
+class TailTests(unittest.TestCase):
+    def test_young_players_keep_more_value_after_year_five(self):
+        from rankings.claude import dynasty
+        flat = {a: 0.0 for a in range(18, 46)}
+        falling = {a: (-0.15 * (a - 33) if a > 33 else 0.0) for a in range(18, 46)}
+        models = {"curves": {"QB": {a: (flat[a] if a < 33 else falling[a]) for a in range(18, 46)}}}
+        path = [(k, 18.0, 0.8) for k in range(1, 6)]
+        young = dynasty.tail_points(models, "QB", {"age": 26.0}, path)    # 30-32 after year five
+        old = dynasty.tail_points(models, "QB", {"age": 33.0}, path)      # 37-39 after year five
+        self.assertEqual(len(young), dynasty.TAIL_YEARS)
+        self.assertGreater(sum(young), sum(old))
+
+
 if __name__ == "__main__":
     unittest.main()
