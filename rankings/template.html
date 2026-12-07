@@ -3235,7 +3235,7 @@ function renderWrapped(ctx, box, S) {
   const list = Object.entries(tot).filter(([sid, a]) => SKILL_POS.has(plPos(sid)) && a.n >= Math.min(3, weeks.length))
     .map(([sid, a]) => ({sid, ppg: a.pts / a.n, n: a.n, pts: a.pts})).sort((a, b) => b.ppg - a.ppg);
   if (list.length) {
-    const mvp = list[0], low = list[list.length - 1];
+    const mvp = list[0], lows = list.filter(v => plPos(v.sid) !== 'TE'), low = lows[lows.length - 1] || mvp;
     grid.appendChild(wrCard('wr-g2', 'Your MVP', c => {
       wrPlayer(c, mvp.sid);
       c.appendChild(el('div', 'wr-big', `${fmt(mvp.ppg)} ppg`));
