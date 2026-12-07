@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import random
 
-from .aggregate import LIMITS
+from datetime import timedelta
+
+from .aggregate import LIMITS, kickoff
 
 POOL = {"QB": 44, "RB": 84, "WR": 110, "TE": 44}
 # Kickers and defenses: ranked for the week and rest of season only, like the live boards.
@@ -182,22 +184,58 @@ def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:
     roster_objs = [{"roster_id": i + 1, "owner_id": f"u{i}", "players": r, "starters": starters_for(r),
                     "settings": {}} for i, r in enumerate(rosters)]
 
-    # Round-robin schedule; completed weeks scored from the demo game logs.
+    # Round-robin schedule; completed weeks scored from the demo game logs, with Sleeper's per-player detail.
     teams = list(range(1, n_teams + 1))
     matchups = {}
+    game_pts = lambda sid, w: next((g[2] for g in P[sid]["log"] if g[0] == w), 0)
     for w in range(1, reg_weeks + 1):
         rot = teams[:1] + teams[1:][(w - 1) % (n_teams - 1):] + teams[1:][: (w - 1) % (n_teams - 1)]
         pairs = [(rot[i], rot[-1 - i]) for i in range(n_teams // 2)]
         week_rows = []
         for mid, (a, b) in enumerate(pairs, 1):
             for rid in (a, b):
-                pts = 0.0
+                row = {"roster_id": rid, "matchup_id": mid, "points": 0.0}
                 if w < week:
                     ro = roster_objs[rid - 1]
-                    for sid in starters_for(ro["players"]):
-                        pts += next((g[2] for g in P[sid]["log"] if g[0] == w), 0)
-                week_rows.append({"roster_id": rid, "matchup_id": mid, "points": round(pts, 2)})
+                    starters = starters_for(ro["players"])
+                    row["starters"] = starters
+                    row["players"] = list(ro["players"])
+                    row["players_points"] = {sid: game_pts(sid, w) for sid in ro["players"]}
+                    row["points"] = round(sum(row["players_points"][s] for s in starters), 2)
+                week_rows.append(row)
         matchups[str(w)] = week_rows
+
+    # A snake draft that produced these rosters: each team's players in order of projection, one per round.
+    draft = []
+    for r in range(max(len(x) for x in rosters)):
+        order = range(n_teams) if r % 2 == 0 else reversed(range(n_teams))
+        for k, t in enumerate(order):
+            ranked = sorted(rosters[t], key=lambda s: -avg_proj(s))
+            if r < len(ranked):
+                sid = ranked[r]
+                draft.append({"round": r + 1, "pick_no": r * n_teams + k + 1, "draft_slot": t + 1, "roster_id": t + 1,
+                              "player_id": sid, "metadata": {"position": P[sid]["p"]}})
+    # Two trades in Sleeper's transaction shape (adds: who received each player; drops: who gave him up).
+    def nth(t, pos, i):
+        got = [s for s in sorted(rosters[t], key=lambda s: -avg_proj(s)) if P[s]["p"] == pos]
+        return got[min(i, len(got) - 1)]
+    start = kickoff(season)
+    stamp = lambda w, days: int(1000 * (start.toordinal() - 719163 + 7 * (w - 1) + days) * 86400)
+    trades = []
+    for leg, a, b, pa, pb, pick in ((4, 0, 2, ("WR", 2), ("RB", 1), None), (8, 3, 6, ("RB", 0), ("WR", 1), {"season": str(season + 1), "round": 2, "roster_id": 7, "previous_owner_id": 7, "owner_id": 4})):
+        x, y = nth(a, *pa), nth(b, *pb)
+        trades.append({"type": "trade", "status": "complete", "leg": leg, "created": stamp(leg, -2), "roster_ids": [a + 1, b + 1],
+                       "adds": {x: b + 1, y: a + 1}, "drops": {x: a + 1, y: b + 1}, "draft_picks": [pick] if pick else []})
+    # Kickoff times for the demo teams: Thursday night, the Sunday windows and Monday night.
+    nfl = sorted({p["t"] for p in P.values() if p.get("t")})
+    slots_et = [(0, "20:15"), (3, "13:00"), (3, "13:00"), (3, "13:00"), (3, "16:25"), (3, "16:25"), (3, "20:20"), (4, "20:15")]
+    kickoffs = {}
+    for w in range(1, reg_weeks + 1):
+        day0 = start + timedelta(days=7 * (w - 1))
+        kickoffs[str(w)] = {}
+        for i, t in enumerate(nfl):
+            dd, hm = slots_et[(i + w) % len(slots_et)]
+            kickoffs[str(w)][t] = f"{(day0 + timedelta(days=dd)).isoformat()}T{hm}:00-05:00"
 
     return {
         "league": {"league_id": "demo", "name": "Demo League", "season": "demo", "total_rosters": n_teams,
@@ -210,6 +248,9 @@ def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:
         "traded": [{"season": str(season + 1), "round": 1, "roster_id": 4, "owner_id": 1},
                    {"season": str(season + 2), "round": 2, "roster_id": 1, "owner_id": 3}],
         "me": "u0",
+        "draft": draft,
+        "transactions": trades,
+        "kickoffs": kickoffs,
     }
 
 

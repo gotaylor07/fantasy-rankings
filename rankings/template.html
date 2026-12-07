@@ -480,6 +480,28 @@ tr.cur-week.live td{background:color-mix(in srgb,#ef4444 8%,var(--card))}
 .mk-tip b{font-size:15px}
 .wp-card{margin:10px 0 16px;padding:14px 16px}.wp-card .mk-chart{margin-top:8px}.wp-tip{width:auto;white-space:nowrap}.wp-tip b{display:block}
 .wp-tip b.good{color:var(--good)}.wp-tip b.bad{color:var(--bad)}
+.wr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px;margin:12px 0 14px}
+.wr-card{position:relative;overflow:hidden;isolation:isolate;border-radius:22px;padding:22px 22px 20px;color:#fff;min-height:190px;display:flex;flex-direction:column;gap:6px;box-shadow:var(--shadow)}
+.wr-card::before{content:'';position:absolute;z-index:-1;width:240px;height:240px;border-radius:50%;right:-70px;bottom:-110px;background:rgba(255,255,255,.13)}
+.wr-card::after{content:'';position:absolute;z-index:-1;width:110px;height:110px;border-radius:50%;left:-40px;top:-50px;background:rgba(255,255,255,.08)}
+.wr-hero{grid-column:1/-1;min-height:210px}
+.wr-k{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;opacity:.88}
+.wr-big{font-size:clamp(30px,5.5vw,50px);font-weight:900;line-height:1.02;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.wr-name{font-size:22px;font-weight:800;line-height:1.2}
+.wr-card .plink{color:inherit;font:inherit;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;text-decoration-color:rgba(255,255,255,.45)}
+.wr-dark .plink{text-decoration-color:rgba(0,0,0,.35)}
+.wr-sub{font-size:14px;line-height:1.45;opacity:.93;margin-top:auto}
+.wr-stat{display:flex;gap:22px;flex-wrap:wrap;margin-top:auto;padding-top:12px}
+.wr-stat b{display:block;font-size:24px;font-weight:900;font-variant-numeric:tabular-nums}
+.wr-stat span{font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.82}
+.wr-g1{background:linear-gradient(140deg,#1ed760,#0a6b39)}.wr-g2{background:linear-gradient(140deg,#ff4f8b,#7b2ff7)}
+.wr-g3{background:linear-gradient(140deg,#ff9f1c,#d62839)}.wr-g4{background:linear-gradient(140deg,#14b8ff,#2b3bb0)}
+.wr-g5{background:linear-gradient(140deg,#ff5e3a,#7a1d6f)}.wr-g6{background:linear-gradient(140deg,#ffe14d,#ff9b26)}
+.wr-g7{background:linear-gradient(140deg,#3a1c71,#d76d77 70%,#ffaf7b)}.wr-g8{background:linear-gradient(140deg,#00b4a6,#1d4e89)}
+.wr-g9{background:linear-gradient(140deg,#5b5f97,#1f2041)}
+.wr-dark{color:#1a1205}
+.wr-in{opacity:0;transform:translateY(18px) scale(.98);transition:opacity .55s ease,transform .55s cubic-bezier(.2,.8,.2,1)}.wr-in.on{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.wr-in{opacity:1;transform:none;transition:none}}
 .mk-table{margin-top:10px}.mk-table summary{cursor:pointer}
 .mk-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .mk-side-head h3{margin:0}.mk-side-head .tabs{margin:0}
@@ -2106,6 +2128,9 @@ function parseSleeper(bundle) {
     platform: 'Sleeper', name: league.name, slots: startSlots, teams, schedule, regWeeks,
     playoffTeams: st.playoff_teams || 6, myTeam: (teams.find(t => t.mine) || {}).id,
     dynasty: st.type === 2, rounds: st.draft_rounds, traded: traded || [],
+    // This season's detail for Wrapped and League awards (draft and trades are fetched when those tabs open).
+    raw: {id: league.league_id, draftId: league.draft_id, matchups, draft: bundle.draft, transactions: bundle.transactions,
+          kickoffs: bundle.kickoffs, rosterOfUser: Object.fromEntries((rosters || []).map(r => [r.owner_id, r.roster_id]))},
   };
   if (NBA) {
     out.scoring = league.scoring_settings || D.scoring;
@@ -2707,7 +2732,9 @@ function suggestPickups(L, me, profiles, available) {
 
 let renderToken = 0;
 let leagueSub = 'overview';
-const SUBS = [['overview', 'Overview'], ['matchup', 'Matchup'], ['lineup', NBA ? 'This week' : 'Lineup'], ['trades', 'Trades'], ['waivers', 'Waivers']];
+const WRAP_FROM = 13;   // the Wrapped tab opens in Week 13
+const SUBS = [['overview', 'Overview'], ['matchup', 'Matchup'], ['lineup', NBA ? 'This week' : 'Lineup'], ['trades', 'Trades'], ['waivers', 'Waivers']]
+  .concat(NBA ? [] : [['wrapped', 'Wrapped'], ['awards', 'League awards']]);
 
 async function renderLeague() {
   const token = ++renderToken;
@@ -2761,7 +2788,10 @@ async function renderLeague() {
   const head = el('div', 'tools');
   const subs = el('div', 'tabs');
   subs.setAttribute('role', 'group'); subs.setAttribute('aria-label', 'League view');
-  tabs(subs, SUBS, leagueSub, v => { leagueSub = v; setHash({sub: v}); renderLeague(); });
+  // Wrapped opens in Week 13 (football); League awards any time there's a season to look back on.
+  const subsHere = SUBS.filter(([k]) => (k !== 'wrapped' || curWeek(L) >= WRAP_FROM) && (k !== 'awards' || curWeek(L) > (L.regWeeks[0] || 1)));
+  if (!subsHere.some(([k]) => k === leagueSub)) leagueSub = 'overview';
+  tabs(subs, subsHere, leagueSub, v => { leagueSub = v; setHash({sub: v}); renderLeague(); });
   head.appendChild(subs);
   const label = el('label', 'desc', 'Your team ');
   const pick = el('select');
@@ -2790,6 +2820,7 @@ async function renderLeague() {
   else if (leagueSub === 'lineup') renderLineupTab(ctx, content);
   else if (leagueSub === 'trades') renderTradesTab(ctx, content, token);
   else if (leagueSub === 'waivers') renderWaiversTab(ctx, content, token);
+  else if (leagueSub === 'wrapped' || leagueSub === 'awards') renderSeasonTab(ctx, content, token, leagueSub);
   else renderOverview(ctx, content);
 
   const notes = [NBA
@@ -2798,6 +2829,447 @@ async function renderLeague() {
   if (L.slots.some(s => !SLOT_ELIG[s])) notes.push('IDP and other unsupported slots are left out.');
   notes.push(`Injury statuses are as of ${active.key.startsWith('espn:') ? 'ESPN right now' : 'the last update'}; players listed Out, Doubtful or on IR are never suggested to start.`);
   body.appendChild(el('p', 'foot', notes.join(' ')));
+}
+
+// ---------------------------------------------------------------- season story: Wrapped and League awards
+//
+// Both read this season's completed weeks (each team's starters and every rostered player's points in the league's
+// scoring), the draft and the trades. Sleeper leagues and public ESPN leagues load these from the page; "position rank
+// now" is the player's full-PPR season total at his position, from the site's game logs.
+
+const SEASON = {};   // league key -> Promise of {weeks, draft, trades, kickoffs}
+const SKILL_POS = new Set(['QB', 'RB', 'WR', 'TE']);
+const STARTER_RANK = {QB: 12, RB: 24, WR: 30, TE: 12};   // a starter-level finish (or draft slot) at the position
+
+function seasonData(ctx) {
+  const k = ctx.active.key;
+  if (!SEASON[k]) SEASON[k] = (ctx.L.platform === 'ESPN' ? espnSeason(ctx) : sleeperSeason(ctx)).catch(e => { delete SEASON[k]; throw e; });
+  return SEASON[k];
+}
+const doneWeeks = L => L.regWeeks.filter(w => w < curWeek(L));
+
+async function sleeperSeason(ctx) {
+  const {L} = ctx;
+  const R = L.raw || {};
+  const weeks = {};
+  doneWeeks(L).forEach(w => {
+    (R.matchups[String(w)] || []).forEach(m => {
+      if (!m.players_points) return;
+      (weeks[w] = weeks[w] || {})[m.roster_id] = {starters: (m.starters || []).filter(s => s && s !== '0').map(String),
+        players: (m.players || Object.keys(m.players_points)).map(String), pts: m.players_points, total: m.points || 0};
+    });
+  });
+  const picks = R.draft || (R.draftId ? await getJSON(`${SLEEPER}/draft/${R.draftId}/picks`).catch(() => []) : []);
+  const n = L.teams.length;
+  const draft = picks.filter(p => p.player_id).map(p => ({round: p.round, pick: p.pick_no - (p.round - 1) * n, overall: p.pick_no,
+    team: p.roster_id != null ? p.roster_id : R.rosterOfUser[p.picked_by], sid: String(p.player_id),
+    pos: (P[p.player_id] || {}).p || (p.metadata || {}).position}));
+  let tx = R.transactions;
+  if (!tx) {
+    const ws = []; for (let w = 1; w <= Math.min(18, curWeek(L)); w++) ws.push(w);
+    tx = (await Promise.all(ws.map(w => getJSON(`${SLEEPER}/league/${R.id}/transactions/${w}`).catch(() => [])))).flat();
+  }
+  const trades = tx.filter(t => t.type === 'trade' && t.status === 'complete').map(t => ({
+    week: t.leg, at: t.created, teams: t.roster_ids || [],
+    moves: Object.entries(t.adds || {}).map(([sid, to]) => ({sid: String(sid), to, from: (t.drops || {})[sid]})),
+    picks: (t.draft_picks || []).map(d => ({to: d.owner_id, from: d.previous_owner_id, round: d.round, season: d.season}))}));
+  return {weeks, draft, trades, kickoffs: R.kickoffs || null};
+}
+
+/** A site player id for an ESPN player id (D/STs are negative: -16000 minus ESPN's team id). */
+function espnSid(id, info) {
+  if (id < 0) { const t = ESPN_TEAMS[-id - 16000]; return t && P[t] ? t : null; }
+  const ids = PD.espn_ids || {};
+  if (ids[String(id)]) return ids[String(id)];
+  if (info && info.fullName) return (PD.keys || {})[normName(info.fullName) + '|' + (ESPN_POS[info.defaultPositionId] || '')] || null;
+  return null;
+}
+
+async function espnSeason(ctx) {
+  const {L, active} = ctx;
+  if (!active.key.startsWith('espn:')) throw new Error('This needs the season\'s weekly lineups, draft and trades, which can only be read from the page for Sleeper leagues and public ESPN leagues.');
+  const base = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${D.season}/segments/0/leagues/${active.key.slice(5)}`;
+  const done = doneWeeks(L);
+  const boxes = await Promise.all(done.map(w => getJSON(`${base}?view=mMatchupScore&view=mBoxscore&scoringPeriodId=${w}`).catch(() => null)));
+  const weeks = {};
+  boxes.forEach((b, i) => {
+    const w = done[i];
+    ((b || {}).schedule || []).forEach(m => [m.home, m.away].forEach(side => {
+      const ro = side && side.rosterForCurrentScoringPeriod;
+      if (!ro) return;
+      const row = {starters: [], players: [], pts: {}, total: side.totalPoints || 0};
+      (ro.entries || []).forEach(e => {
+        const pe = e.playerPoolEntry || {};
+        const sid = espnSid(e.playerId, pe.player);
+        if (!sid) return;
+        row.players.push(sid);
+        row.pts[sid] = pe.appliedStatTotal || 0;
+        if (e.lineupSlotId !== 20 && e.lineupSlotId !== 21) row.starters.push(sid);   // 20 bench, 21 IR
+      });
+      if (row.players.length) (weeks[w] = weeks[w] || {})[side.teamId] = row;
+    }));
+  });
+  const d = await getJSON(`${base}?view=mDraftDetail`).catch(() => null);
+  const draft = (((d || {}).draftDetail || {}).picks || []).map(p => ({round: p.roundId, pick: p.roundPickNumber, overall: p.overallPickNumber,
+    team: p.teamId, sid: espnSid(p.playerId)})).filter(p => p.sid).map(p => Object.assign(p, {pos: (P[p.sid] || {}).p}));
+  const ws = []; for (let w = 1; w <= Math.min(18, curWeek(L)); w++) ws.push(w);
+  const lists = await Promise.all(ws.map(w => getJSON(`${base}?view=mTransactions2&scoringPeriodId=${w}`).catch(() => null)));
+  const seen = new Set(), trades = [];
+  lists.forEach(x => ((x || {}).transactions || []).forEach(t => {
+    const items = (t.items || []).filter(i => i.type === 'TRADE');
+    if (!items.length || t.status !== 'EXECUTED' || seen.has(t.id)) return;
+    seen.add(t.id);
+    trades.push({week: t.scoringPeriodId, at: t.processDate || t.proposedDate, teams: [...new Set(items.flatMap(i => [i.fromTeamId, i.toTeamId]))],
+      moves: items.map(i => ({sid: espnSid(i.playerId), from: i.fromTeamId, to: i.toTeamId})).filter(m => m.sid), picks: []});
+  }));
+  return {weeks, draft, trades, kickoffs: null};
+}
+
+/** Kickoff times {week: {team: ms}}: ESPN's scoreboard for real weeks (finished weeks are kept in this browser). */
+async function kickoffTimes(weeks, given) {
+  const out = {};
+  if (given) {
+    Object.entries(given).forEach(([w, m]) => { out[w] = Object.fromEntries(Object.entries(m).map(([t, iso]) => [t, Date.parse(iso)])); });
+    return out;
+  }
+  const KEY = 'fr-kickoffs-v1';
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* none */ }
+  await Promise.all(weeks.map(async w => {
+    const k = `${D.season}-${w}`;
+    if (cache[k]) { out[w] = cache[k]; return; }
+    try {
+      const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=${w}&dates=${D.season}`);
+      const m = {};
+      let final = true;
+      (s.events || []).forEach(ev => {
+        const c = (ev.competitions || [])[0] || {};
+        if ((((c.status || {}).type) || {}).state !== 'post') final = false;
+        (c.competitors || []).forEach(x => { m[abbrOf((x.team || {}).abbreviation || '')] = Date.parse(ev.date); });
+      });
+      out[w] = m;
+      if (final && Object.keys(m).length) cache[k] = m;
+    } catch (e) { out[w] = {}; }
+  }));
+  try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch (e) { /* not kept */ }
+  return out;
+}
+
+const gameOf = (sid, w) => (((P[sid] || {}).log) || []).find(g => g[0] === w) || null;
+
+/** {sid: rank at his position by full-PPR points this season} from the game logs. */
+let RANK_NOW = null;
+function rankNow() {
+  if (RANK_NOW) return RANK_NOW;
+  const by = {};
+  Object.entries(P).forEach(([sid, p]) => {
+    const tot = (p.log || []).reduce((s, g) => s + (g[2] || 0), 0);
+    if (tot > 0) (by[p.p] = by[p.p] || []).push([tot, sid]);
+  });
+  RANK_NOW = {ranks: {}, counts: {}, pts: {}};
+  Object.entries(by).forEach(([pos, list]) => {
+    list.sort((a, b) => b[0] - a[0]);
+    RANK_NOW.counts[pos] = list.length;
+    list.forEach(([tot, sid], i) => { RANK_NOW.ranks[sid] = i + 1; RANK_NOW.pts[sid] = tot; });
+  });
+  return RANK_NOW;
+}
+
+/** Draft picks with their position rank when taken (the Nth at his position in this draft) and now. A player with no
+ *  points ranks last. gain: how many picks after the spot where this draft took a player at his rank now he went
+ *  (a late pick who became RB5 gains the most); score: log2(draft rank / rank now), how far an early pick fell. */
+function draftValues(draft) {
+  const R = rankNow(), taken = {}, order = draft.slice().sort((a, b) => a.overall - b.overall);
+  const slots = {};
+  order.forEach(p => (slots[p.pos] = slots[p.pos] || []).push(p.overall));
+  const last = order.length ? order[order.length - 1].overall : 0;
+  const slot = (pos, r) => { const s_ = slots[pos] || []; return r <= s_.length ? s_[r - 1] : last + (r - s_.length); };
+  return order.map(p => {
+    taken[p.pos] = (taken[p.pos] || 0) + 1;
+    const now = R.ranks[p.sid] || (R.counts[p.pos] || 0) + 1;
+    return Object.assign({}, p, {drafted: taken[p.pos], now, score: Math.log2(taken[p.pos] / now), gain: p.overall - slot(p.pos, now),
+                                 pts: R.pts[p.sid] || 0});
+  });
+}
+function bestPick(vals) {
+  const sk = vals.filter(v => SKILL_POS.has(v.pos));
+  const hit = sk.filter(v => v.now <= STARTER_RANK[v.pos]);
+  return (hit.length ? hit : sk).sort((a, b) => b.gain - a.gain || a.now - b.now)[0] || null;
+}
+function worstPick(vals) {
+  const sk = vals.filter(v => SKILL_POS.has(v.pos));
+  const early = sk.filter(v => v.drafted <= STARTER_RANK[v.pos]);
+  return (early.length ? early : sk).sort((a, b) => a.score - b.score || a.overall - b.overall)[0] || null;
+}
+
+/** Started-player totals for one team: {sid: {pts, n}} over games he played while in the lineup. */
+function startedTotals(S, teamId) {
+  const acc = {};
+  Object.entries(S.weeks).forEach(([w, rows]) => {
+    const row = rows[teamId];
+    if (!row) return;
+    row.starters.forEach(sid => {
+      if (!gameOf(sid, +w)) return;   // bye or didn't play
+      const a = acc[sid] || (acc[sid] = {pts: 0, n: 0});
+      a.pts += row.pts[sid] || 0; a.n++;
+    });
+  });
+  return acc;
+}
+
+/** The trade's result for each team: full-PPR points scored since by the players it got and gave up. */
+function tradeResults(t, K, lastWeek) {
+  const first = Math.min(...Object.values((K || {})[t.week] || {}).concat([Infinity]));
+  const from = t.at && first < Infinity && t.at < first ? t.week : t.week + 1;
+  const since = sid => (((P[sid] || {}).log) || []).filter(g => g[0] >= from && g[0] <= lastWeek).reduce((s, g) => s + (g[2] || 0), 0);
+  const out = {};
+  t.teams.forEach(id => { out[id] = {got: [], gave: [], gotPts: 0, gavePts: 0, picksGot: [], picksGave: []}; });
+  t.moves.forEach(m => {
+    const pts = since(m.sid);
+    if (out[m.to]) { out[m.to].got.push({sid: m.sid, pts}); out[m.to].gotPts += pts; }
+    if (out[m.from]) { out[m.from].gave.push({sid: m.sid, pts}); out[m.from].gavePts += pts; }
+  });
+  t.picks.forEach(p => { if (out[p.to]) out[p.to].picksGot.push(p); if (out[p.from]) out[p.from].picksGave.push(p); });
+  return {from, teams: out};
+}
+
+/** Each matchup's biggest comeback: the most the winner trailed by after any kickoff window before the last. */
+function comebacks(L, S, K) {
+  const out = [];
+  L.schedule.forEach(m => {
+    const rows = S.weeks[m.week];
+    if (!rows || !rows[m.a] || !rows[m.b]) return;
+    const when = (sid, w) => {
+      const g = gameOf(sid, w), k = K[w] || {};
+      return (g && k[g[1]]) || k[(P[sid] || {}).t] || null;
+    };
+    const known = Object.values(K[m.week] || {});
+    const fallback = known.length ? known.slice().sort((a, b) => a - b)[Math.floor(known.length / 2)] : 0;
+    const ev = [];
+    [[m.a, 0], [m.b, 1]].forEach(([id, side]) => rows[id].starters.forEach(sid => ev.push({t: when(sid, m.week) || fallback, side, pts: rows[id].pts[sid] || 0})));
+    const times = [...new Set(ev.map(e => e.t))].sort((a, b) => a - b);
+    if (times.length < 2) return;
+    const fa = ev.filter(e => !e.side).reduce((s, e) => s + e.pts, 0), fb = ev.filter(e => e.side).reduce((s, e) => s + e.pts, 0);
+    if (fa === fb) return;
+    const win = fa > fb ? 0 : 1;
+    let best = {d: 0};
+    times.slice(0, -1).forEach((t, i) => {
+      const ca = ev.filter(e => !e.side && e.t <= t).reduce((s, e) => s + e.pts, 0), cb = ev.filter(e => e.side && e.t <= t).reduce((s, e) => s + e.pts, 0);
+      const d = win ? ca - cb : cb - ca;
+      if (d > best.d) best = {d, next: times[i + 1]};
+    });
+    if (best.d > 0) out.push({week: m.week, winner: win ? m.b : m.a, loser: win ? m.a : m.b, deficit: best.d, next: best.next,
+                              ws: win ? fb : fa, ls: win ? fa : fb});
+  });
+  return out.sort((a, b) => b.deficit - a.deficit);
+}
+
+const kickLabel = ms => { const d = new Date(ms); return `${d.toLocaleDateString([], {weekday: 'long'})} ${d.getHours() >= 19 ? 'night' : d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`; };
+const plName = sid => (P[sid] ? P[sid].n : `Player #${sid}`);
+const plPos = sid => (P[sid] ? P[sid].p : '');
+const teamName = (L, id) => (L.teams.find(t => t.id === id) || {}).name || `Team ${id}`;
+const pickText = p => `Round ${p.round}, pick ${p.pick} (${ordinal(p.overall)} overall)`;
+const posRankText = (pos, r) => `${posLabel(pos)}${r}`;
+
+function wrCard(cls, kicker, build) {
+  const c = el('div', `wr-card wr-in ${cls}`);
+  c.appendChild(el('div', 'wr-k', kicker));
+  build(c);
+  return c;
+}
+function wrPlayer(c, sid, cls = 'wr-name') {
+  const n = el('div', cls);
+  n.appendChild(P[sid] ? playerButton(sid, plName(sid)) : document.createTextNode(plName(sid)));
+  c.appendChild(n);
+}
+function wrStats(c, pairs) {
+  const s = el('div', 'wr-stat');
+  pairs.forEach(([v, k]) => { const d = el('div'); d.appendChild(el('b', '', v)); d.appendChild(el('span', '', k)); s.appendChild(d); });
+  c.appendChild(s);
+}
+function revealCards(box) {
+  const cards = box.querySelectorAll('.wr-in');
+  if (!('IntersectionObserver' in window)) { cards.forEach(c => c.classList.add('on')); return; }
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); } }), {threshold: 0.15});
+  cards.forEach(c => io.observe(c));
+}
+
+async function renderSeasonTab(ctx, box, token, kind) {
+  box.appendChild(el('p', 'empty', kind === 'wrapped' ? 'Wrapping up your season…' : 'Handing out the awards…'));
+  let S, K;
+  try {
+    S = await seasonData(ctx);
+    if (kind === 'awards') K = await kickoffTimes(doneWeeks(ctx.L), S.kickoffs);
+  } catch (e) {
+    if (token !== renderToken) return;
+    box.replaceChildren(el('p', 'err', e.message || String(e)));
+    return;
+  }
+  if (token !== renderToken) return;
+  box.replaceChildren();
+  if (kind === 'wrapped') renderWrapped(ctx, box, S); else renderAwards(ctx, box, S, K);
+  revealCards(box);
+}
+
+function renderWrapped(ctx, box, S) {
+  const {L, A, me} = ctx;
+  const weeks = Object.keys(S.weeks).map(Number);
+  const last = weeks.length ? Math.max(...weeks) : 0;
+  const st = A.S[me.id];
+  const pfRank = 1 + L.teams.filter(t => A.S[t.id].pf > st.pf).length;
+  const grid = el('div', 'wr-grid');
+  box.appendChild(grid);
+  grid.appendChild(wrCard('wr-hero wr-g7', `${D.season} Wrapped · through Week ${last || '–'}`, c => {
+    c.appendChild(el('div', 'wr-big', me.name));
+    c.appendChild(el('div', 'wr-sub', `Your season in ${L.name}, updated every week as games finish.`));
+    wrStats(c, [[rec(st), 'Record'], [fmt(st.pf), 'Points for'], [ordinal(pfRank), 'In points'], [`#${A.powerRank[me.id]}`, 'Power rank']]);
+  }));
+  if (!weeks.length) { box.appendChild(el('p', 'empty', 'No completed weeks with lineups to look back on yet.')); return; }
+
+  const mine = draftValues(S.draft).filter(v => v.team === me.id);
+  const best = bestPick(mine), worst = worstPick(mine.filter(v => !best || v.sid !== best.sid));
+  const pickCard = (v, cls, kicker, line) => grid.appendChild(wrCard(cls, kicker, c => {
+    wrPlayer(c, v.sid);
+    c.appendChild(el('div', 'wr-big', `${posRankText(v.pos, v.drafted)} → ${posRankText(v.pos, v.now)}`));
+    c.appendChild(el('div', 'wr-sub', `${pickText(v)}. Taken as the ${ordinal(v.drafted)} ${posLabel(v.pos)} in your draft; ${line}`));
+  }));
+  if (best) pickCard(best, 'wr-g1', 'Your best pick', `now ${posRankText(best.pos, best.now)} in full-PPR points (${fmt(best.pts)})${best.gain > 0 ? `, ${best.gain} picks after where your draft took the ${ordinal(best.now)} ${posLabel(best.pos)}` : ''}.`);
+  if (worst) pickCard(worst, 'wr-g3', 'Your worst pick', `now ${worst.pts ? posRankText(worst.pos, worst.now) : 'without a point'} in full-PPR points.`);
+  if (!best && !worst) grid.appendChild(wrCard('wr-g4', 'Your draft', c => c.appendChild(el('div', 'wr-sub', 'No draft found for this league this season.'))));
+
+  const tot = startedTotals(S, me.id);
+  const list = Object.entries(tot).filter(([sid, a]) => SKILL_POS.has(plPos(sid)) && a.n >= Math.min(3, weeks.length))
+    .map(([sid, a]) => ({sid, ppg: a.pts / a.n, n: a.n, pts: a.pts})).sort((a, b) => b.ppg - a.ppg);
+  if (list.length) {
+    const mvp = list[0], low = list[list.length - 1];
+    grid.appendChild(wrCard('wr-g2', 'Your MVP', c => {
+      wrPlayer(c, mvp.sid);
+      c.appendChild(el('div', 'wr-big', `${fmt(mvp.ppg)} ppg`));
+      c.appendChild(el('div', 'wr-sub', `The most points per game of anyone you started (${mvp.n} starts, ${fmt(mvp.pts)} points).`));
+    }));
+    if (low.sid !== mvp.sid) grid.appendChild(wrCard('wr-g6 wr-dark', 'Your biggest letdown', c => {
+      wrPlayer(c, low.sid);
+      c.appendChild(el('div', 'wr-big', `${fmt(low.ppg)} ppg`));
+      c.appendChild(el('div', 'wr-sub', `The fewest points per game of the QBs, RBs, WRs and TEs you started 3+ times (${low.n} starts).`));
+    }));
+  }
+  let top = null, dud = null;
+  Object.entries(S.weeks).forEach(([w, rows]) => {
+    const row = rows[me.id];
+    if (!row) return;
+    row.players.forEach(sid => { const v = row.pts[sid] || 0; if (gameOf(sid, +w) && (!top || v > top.v)) top = {sid, v, w: +w, started: row.starters.includes(sid)}; });
+    row.starters.forEach(sid => { const v = row.pts[sid] || 0; if (gameOf(sid, +w) && (!dud || v < dud.v)) dud = {sid, v, w: +w}; });
+  });
+  const vsText = x => { const g = gameOf(x.sid, x.w); return g && g[1] ? ` vs ${g[1]}` : ''; };
+  if (top) grid.appendChild(wrCard('wr-g4', 'Biggest game on your team', c => {
+    wrPlayer(c, top.sid);
+    c.appendChild(el('div', 'wr-big', `${fmt(top.v)} pts`));
+    c.appendChild(el('div', 'wr-sub', `Week ${top.w}${vsText(top)}. ${top.started ? 'Right there in your lineup.' : 'On your bench. Ouch.'}`));
+  }));
+  if (dud) grid.appendChild(wrCard('wr-g5', 'The dud you started', c => {
+    wrPlayer(c, dud.sid);
+    c.appendChild(el('div', 'wr-big', `${fmt(dud.v)} pts`));
+    c.appendChild(el('div', 'wr-sub', `Week ${dud.w}${vsText(dud)}: the fewest points any starter of yours scored in a game he played.`));
+  }));
+  const my = S.trades.filter(t => t.teams.includes(me.id));
+  grid.appendChild(wrCard('wr-g8', 'Trades', c => {
+    c.appendChild(el('div', 'wr-big', String(my.length)));
+    const partners = [...new Set(my.flatMap(t => t.teams.filter(id => id !== me.id)))].map(id => teamName(L, id));
+    c.appendChild(el('div', 'wr-sub', my.length ? `trade${my.length === 1 ? '' : 's'} made this season, with ${partners.join(', ')}.` : 'trades this season. Content with what you had.'));
+  }));
+  box.appendChild(el('p', 'note', 'Points are your league\'s scoring from its weekly lineups. Position ranks "now" are full-PPR season totals at the position; a draft rank is the order players at his position were taken in your draft. Best and worst picks compare the two (QBs, RBs, WRs and TEs only).'));
+}
+
+function renderAwards(ctx, box, S, K) {
+  const {L, A} = ctx;
+  const grid = el('div', 'wr-grid aw-grid');
+  box.appendChild(grid);
+  const award = (cls, icon, title, build) => grid.appendChild(wrCard(`aw-card ${cls}`, `${icon} ${title}`, build));
+  const lastWeek = Math.max(0, ...Object.keys(S.weeks).map(Number));
+  const ids = L.teams.map(t => t.id);
+  const games = id => A.S[id].w + A.S[id].l + A.S[id].t;
+  const standing = ids.slice().sort((x, y) => (A.S[y].w + A.S[y].t / 2) - (A.S[x].w + A.S[x].t / 2) || A.S[y].pf - A.S[x].pf);
+  const pfOrder = ids.slice().sort((x, y) => A.S[y].pf - A.S[x].pf);
+  const place = id => standing.indexOf(id) + 1, pfPlace = id => pfOrder.indexOf(id) + 1;
+
+  // Best team: first in the standings.
+  const champ = standing[0];
+  award('wr-g7', '🏆', 'Best team', c => {
+    c.appendChild(el('div', 'wr-name', teamName(L, champ)));
+    c.appendChild(el('div', 'wr-big', rec(A.S[champ])));
+    c.appendChild(el('div', 'wr-sub', `First in the standings, ${ordinal(pfPlace(champ))} in points scored, power rank #${A.powerRank[champ]}.`));
+  });
+
+  // Draft: the biggest riser and the biggest bust, league-wide.
+  const vals = draftValues(S.draft);
+  const steal = bestPick(vals), bust = worstPick(vals.filter(v => !steal || v.sid !== steal.sid));
+  const draftAward = (v, cls, icon, title, line) => award(cls, icon, title, c => {
+    wrPlayer(c, v.sid);
+    c.appendChild(el('div', 'wr-big', `${posRankText(v.pos, v.drafted)} → ${posRankText(v.pos, v.now)}`));
+    c.appendChild(el('div', 'wr-sub', `${teamName(L, v.team)} took him ${pickText(v)}, the ${ordinal(v.drafted)} ${posLabel(v.pos)} off the board. ${line}`));
+  });
+  if (steal) draftAward(steal, 'wr-g1', '💎', 'Steal of the draft', `He's ${posRankText(steal.pos, steal.now)} in full-PPR points now (${fmt(steal.pts)})${steal.gain > 0 ? `: he went ${steal.gain} picks after the ${ordinal(steal.now)} ${posLabel(steal.pos)} did` : ''}.`);
+  if (bust) draftAward(bust, 'wr-g3', '🪦', 'Bust of the draft', `He's ${bust.pts ? posRankText(bust.pos, bust.now) : 'scoreless'} in full-PPR points now.`);
+
+  // Fleece: the trade with the biggest gap in points scored since, by the players each side got.
+  let fleece = null;
+  S.trades.forEach(t => {
+    const r = tradeResults(t, K, lastWeek);
+    Object.entries(r.teams).forEach(([id, x]) => {
+      const net = x.gotPts - x.gavePts;
+      const victim = Object.entries(r.teams).filter(([o]) => o !== id).sort((a, b) => (a[1].gotPts - a[1].gavePts) - (b[1].gotPts - b[1].gavePts))[0];
+      if (victim && (!fleece || net > fleece.net)) fleece = {t, r, id: isNaN(+id) ? id : +id, victim: isNaN(+victim[0]) ? victim[0] : +victim[0], x, net};
+    });
+  });
+  if (fleece && fleece.net > 0) award('wr-g2', '🦊', 'Biggest fleece', c => {
+    c.appendChild(el('div', 'wr-name', `${teamName(L, fleece.id)} over ${teamName(L, fleece.victim)}`));
+    c.appendChild(el('div', 'wr-big', `+${fmt(fleece.net)} pts`));
+    const side = (list, picks) => list.map(p => `${plName(p.sid)} (${fmt(p.pts)})`).concat(picks.map(p => `${p.season} round ${p.round} pick`)).join(', ') || 'nothing';
+    c.appendChild(el('div', 'wr-sub', `Week ${fleece.t.week}: got ${side(fleece.x.got, fleece.x.picksGot)} for ${side(fleece.x.gave, fleece.x.picksGave)}. Full-PPR points scored since Week ${fleece.r.from}.`));
+  });
+  else award('wr-g2', '🦊', 'Biggest fleece', c => c.appendChild(el('div', 'wr-sub', S.trades.length ? 'No trade has clearly gone one way yet.' : 'No trades in this league this season.')));
+
+  // Luck: wins against what the points would have earned playing every team every week (all-play).
+  const luck = ids.filter(id => A.S[id].apg).map(id => {
+    const exp = games(id) * A.S[id].apw / A.S[id].apg;
+    return {id, exp, diff: A.S[id].w + A.S[id].t / 2 - exp};
+  }).sort((a, b) => b.diff - a.diff);
+  const luckCard = (x, cls, icon, title, word) => award(cls, icon, title, c => {
+    c.appendChild(el('div', 'wr-name', teamName(L, x.id)));
+    c.appendChild(el('div', 'wr-big', `${ordinal(pfPlace(x.id))} in points, ${ordinal(place(x.id))} in standings`));
+    c.appendChild(el('div', 'wr-sub', `${rec(A.S[x.id])}, about ${Math.abs(x.diff).toFixed(1)} wins ${word} than their points earned (all-play record ${A.S[x.id].apw}–${A.S[x.id].apg - A.S[x.id].apw}, worth ${x.exp.toFixed(1)} wins).`));
+  });
+  if (luck.length > 1) {
+    luckCard(luck[0], 'wr-g6 wr-dark', '🍀', 'Luckiest team', 'more');
+    luckCard(luck[luck.length - 1], 'wr-g4', '⛈️', 'Unluckiest team', 'fewer');
+  }
+
+  // Best comeback: the biggest deficit a winner overcame after any kickoff window.
+  const cb = comebacks(L, S, K || {});
+  if (cb.length) {
+    const x = cb[0];
+    award('wr-g5', '🔥', 'Best comeback', c => {
+      c.appendChild(el('div', 'wr-name', teamName(L, x.winner)));
+      c.appendChild(el('div', 'wr-big', `Down ${fmt(x.deficit)}`));
+      c.appendChild(el('div', 'wr-sub', `Week ${x.week}: trailed ${teamName(L, x.loser)} by ${fmt(x.deficit)} going into the ${kickLabel(x.next)} games and won ${fmt(x.ws)}–${fmt(x.ls)}.`));
+    });
+  }
+
+  // Top single week and the closest loss.
+  const scores = L.schedule.filter(m => S.weeks[m.week]).flatMap(m => [{id: m.a, pts: m.ap, opp: m.b, op: m.bp, w: m.week}, {id: m.b, pts: m.bp, opp: m.a, op: m.ap, w: m.week}]);
+  const high = scores.slice().sort((a, b) => b.pts - a.pts)[0];
+  if (high) award('wr-g8', '🚀', 'Highest-scoring week', c => {
+    c.appendChild(el('div', 'wr-name', teamName(L, high.id)));
+    c.appendChild(el('div', 'wr-big', `${fmt(high.pts)} pts`));
+    c.appendChild(el('div', 'wr-sub', `Week ${high.w} against ${teamName(L, high.opp)} (${fmt(high.op)}).`));
+  });
+  const close = scores.filter(s => s.pts < s.op).sort((a, b) => (a.op - a.pts) - (b.op - b.pts))[0];
+  if (close) award('wr-g9', '💔', 'Heartbreaker', c => {
+    c.appendChild(el('div', 'wr-name', teamName(L, close.id)));
+    c.appendChild(el('div', 'wr-big', `Lost by ${fmt(close.op - close.pts)}`));
+    c.appendChild(el('div', 'wr-sub', `Week ${close.w}: ${fmt(close.pts)}–${fmt(close.op)} to ${teamName(L, close.opp)}, the closest loss of the season.`));
+  });
+  box.appendChild(el('p', 'note', `Through Week ${lastWeek}. Draft awards compare the order players at each position were taken with their full-PPR season rank now: the steal went the most picks after where a player at his rank now was taken, the bust is the early pick who fell furthest. The fleece compares full-PPR points scored since the trade by the players each side got. Luck compares each team's wins with its all-play record (its record if it had played every team every week). Comebacks use each starter's points and his game's kickoff, so a deficit is measured after each window of games (Thursday night, Sunday's early and late games, Sunday and Monday night).`));
 }
 
 function teamNameCell(t, me) {
