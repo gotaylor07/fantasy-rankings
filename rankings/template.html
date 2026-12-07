@@ -2963,15 +2963,22 @@ async function espnSeason(ctx) {
     if (!acc || (!up && g.some(t => t.type === 'TRADE_VETO' || t.type === 'TRADE_DECLINE'))) return;
     const rec = up || acc, sp = rec.scoringPeriodId;
     const bw = snapWeeks.filter(w => w < sp).pop(), aw = snapWeeks.find(w => w > sp);
-    const before = bw != null ? snap[bw] : null, after = aw != null ? snap[aw] : now;
-    if (!before) return;
+    if (bw == null) return;
+    // Every lineup from the one before to the one after, so a player who passed through and was traded on again
+    // (in the trade's own week) still counts.
+    const chain = snapWeeks.filter(w => w >= bw && (aw == null || w <= aw)).map(w => ({w, s: snap[w]}));
+    if (aw == null) chain.push({w: null, s: now});
     const cand = [];
-    Object.keys(Object.assign({}, before, after)).forEach(pid => {
-      const a = before[pid], b = after[pid];
-      if (!a || !b || a === b || (a !== acc.teamId && b !== acc.teamId)) return;
-      if ((added[pid] || []).some(x => x > bw && (aw == null || x <= aw))) return;
-      cand.push({pid: +pid, from: a, to: b});
-    });
+    for (let i = 1; i < chain.length; i++) {
+      const before = chain[i - 1].s, after = chain[i].s, lo = chain[i - 1].w, hi = chain[i].w;
+      Object.keys(Object.assign({}, before, after)).forEach(pid => {
+        const a = before[pid], b = after[pid];
+        if (!a || !b || a === b || (a !== acc.teamId && b !== acc.teamId)) return;
+        if ((added[pid] || []).some(x => x > lo && (hi == null || x <= hi))) return;
+        if (cand.some(c => c.pid === +pid && c.from === a && c.to === b)) return;
+        cand.push({pid: +pid, from: a, to: b});
+      });
+    }
     deals.push({sp, at: rec.processDate || rec.proposedDate || acc.proposedDate, team: acc.teamId, cand, moves: [], partner: null});
   });
   const claimed = new Set();   // "player|from|to": a player traded twice moves in each trade
