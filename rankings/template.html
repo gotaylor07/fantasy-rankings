@@ -478,6 +478,8 @@ tr.cur-week.live td{background:color-mix(in srgb,#ef4444 8%,var(--card))}
 .mk-tag-text{fill:var(--text);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
 .mk-tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px 10px;font-size:13px;width:140px;font-variant-numeric:tabular-nums}
 .mk-tip b{font-size:15px}
+.wp-card{margin:10px 0 16px;padding:14px 16px}.wp-card .mk-chart{margin-top:8px}.wp-tip{width:auto;white-space:nowrap}.wp-tip b{display:block}
+.wp-tip b.good{color:var(--good)}.wp-tip b.bad{color:var(--bad)}
 .mk-table{margin-top:10px}.mk-table summary{cursor:pointer}
 .mk-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .mk-side-head h3{margin:0}.mk-side-head .tabs{margin:0}
@@ -2300,9 +2302,10 @@ function nbaProj(pl, date, applyInjury) {
 const curWeek = L => (NBA ? (L.curWeek || D.week) : D.week);
 const lastDone = L => curWeek(L) - 1;
 function periodsOf(L, w) { return NBA ? (L.weekDates[w] || []).filter(d => d >= TODAY) : [w]; }
-function weekTotal(L, team, w) {
+function weekTotal(L, team, w, fullGame) {
   const now = w === curWeek(L);
-  return periodsOf(L, w).reduce((s, p) => s + bestLineup(L, team, p, now).total, 0);
+  const fn = fullGame && !NBA ? p => pl => proj(pl, p, now, true) : () => undefined;
+  return periodsOf(L, w).reduce((s, p) => s + bestLineup(L, team, p, now, fn(p)).total, 0);
 }
 /** Periods used to value a roster: through Week 17 in football, the next four weeks of games in basketball. */
 function sampleOf(L) {
@@ -2373,12 +2376,12 @@ function parseEspnNba(raw, myTeam) {
 
 // ---------------------------------------------------------------- leagues: projections, lineups, simulation
 
-function proj(pl, week, applyInjury) {
+function proj(pl, week, applyInjury, fullGame) {
   if (!pl || !pl.sid || !P[pl.sid]) return 0;
   if (NBA) return nbaProj(pl, week, applyInjury);
   if (applyInjury && UNAVAILABLE.has(pl.inj)) return 0;
-  // Once this week's games start, only the part of a player's game still to play counts.
-  return (P[pl.sid].proj[String(week)] || 0) * (week === D.week ? liveLeft(P[pl.sid].t) : 1);
+  // Once this week's games start, only the part of a player's game still to play counts (fullGame: the whole game).
+  return (P[pl.sid].proj[String(week)] || 0) * (week === D.week && !fullGame ? liveLeft(P[pl.sid].t) : 1);
 }
 
 /** Best lineup for one period (a football week, a basketball day): fill the most restrictive slots first
@@ -2473,7 +2476,10 @@ function analyse(L, seed = 1) {
     projected[t.id] = {};
     new Set([...strengthWeeks, ...futureWeeks]).forEach(w => { projected[t.id][w] = weekTotal(L, t, w); });
   });
-  const strength = Object.fromEntries(L.teams.map(t => [t.id, strengthWeeks.reduce((s, w) => s + projected[t.id][w], 0) / strengthWeeks.length]));
+  // Strength and the scoring scale use whole-week projections: while games are on, `projected` holds only what's left
+  // of this week, which would make teams look weaker and the scale (actual / projected) climb as the day goes on.
+  const whole = (t, w) => (!NBA && w === cur ? weekTotal(L, t, w, true) : projected[t.id][w]);
+  const strength = Object.fromEntries(L.teams.map(t => [t.id, strengthWeeks.reduce((s, w) => s + whole(t, w), 0) / strengthWeeks.length]));
 
   // Projections are full PPR; scale them to this league's scoring using the points actually scored so far.
   const actual = done.flatMap(m => [m.ap, m.bp]);
@@ -4210,6 +4216,149 @@ function matchupSummary(ctx, onOpen) {
 
 let matchupWeek = {key: null, week: null};   // the week on screen in the Matchup tab
 
+// ---------------------------------------------------------------- win chance history
+// The site has no server, so the matchup's win chance is recorded in this browser whenever the page has fresh scores
+// (every 15 seconds on the Matchup tab, every minute on other tabs while games are on). Before kickoff, the chance from
+// the lineups as set and whole-game projections anchors the start.
+const WP = {
+  key: 'fr-winhist-v1', open: false,
+  load() { try { return JSON.parse(localStorage.getItem(this.key)) || {}; } catch (e) { return {}; } },
+  save(v) { try { localStorage.setItem(this.key, JSON.stringify(v)); } catch (e) { /* private window or full: not kept */ } },
+};
+const wpId = (ctx, w) => `${ctx.active.key}|${D.season}|${w}|${ctx.me.id}`;
+const kickoff = () => { const ts = slate.events.map(e => new Date(e.date).getTime()).filter(Boolean); return ts.length ? Math.min(...ts) : null; };
+
+/** Your win chance before any game started: lineups as set now, whole-game projections, no points yet. */
+function pregameOdds(ctx, m, w) {
+  const {L, A} = ctx;
+  const total = id => (L.teams.find(t => t.id === id).current || [])
+    .reduce((s, c) => s + (c.pl && SLOT_ELIG[c.slot] ? proj(c.pl, w, true, true) : 0), 0) * A.scale;
+  const pa = total(m.a), pb = total(m.b);
+  return {pa, pb, winA: winChance(A, pa, pb, pa + pb, 0)};
+}
+
+function recordWin(ctx) {
+  if (!ctx || !ctx.me || !ctx.L || !ctx.A) return;
+  const {L, A, me} = ctx;
+  const w = curWeek(L);
+  const m = weekMatchup(L, me.id, w);
+  if (!m) return;
+  const started = weekUnderway();
+  // Only fresh numbers: once games are on, the league's live scores must have been read in the last two minutes.
+  if (started && !(leagueLive.at && leagueLive.key === ctx.active.key && Date.now() - leagueLive.at < 120000)) return;
+  const o = matchupOdds(L, A, m, w);
+  const mine = o.teamA.id === me.id;
+  const r2 = v => Math.round(v * 100) / 100;
+  const p = {t: Date.now(), w: Math.round(1e4 * (mine ? o.winA : 1 - o.winA)) / 1e4,
+             a: r2(mine ? o.scoreA : o.scoreB), b: r2(mine ? o.scoreB : o.scoreA), pa: r2(mine ? o.pa : o.pb), pb: r2(mine ? o.pb : o.pa)};
+  const all = WP.load();
+  const id = wpId(ctx, w);
+  const list = all[id] || (all[id] = []);
+  const ko = kickoff();
+  if (!NBA && started && ko && !list.some(x => x.t <= ko) && ko < p.t) {
+    const g = pregameOdds(ctx, m, w);
+    const gm = m.a === me.id;
+    list.unshift({t: ko, w: Math.round(1e4 * (gm ? g.winA : 1 - g.winA)) / 1e4, a: 0, b: 0,
+                  pa: r2(gm ? g.pa : g.pb), pb: r2(gm ? g.pb : g.pa), pre: 1});
+  }
+  const last = list[list.length - 1];
+  if (last && last.w === p.w && last.a === p.a && last.b === p.b && Math.abs(last.pa - p.pa) < 0.05 && Math.abs(last.pb - p.pb) < 0.05) {
+    last.e = p.t;   // unchanged: extend the last point instead of adding one
+  } else {
+    if (started || !last || last.pre || p.t - last.t > 30 * 60000 || Math.abs(last.w - p.w) >= 0.005) list.push(p);
+    else Object.assign(last, p);   // before kickoff only lineup changes move it; keep one point
+  }
+  if (list.length > 4000) list.splice(0, list.length - 4000);
+  const ids = Object.keys(all).sort((x, y) => ((all[y].slice(-1)[0] || {}).t || 0) - ((all[x].slice(-1)[0] || {}).t || 0));
+  ids.slice(8).forEach(k => delete all[k]);   // the latest eight matchups are kept
+  WP.save(all);
+}
+
+// While games are on, keep recording on any tab (the Matchup tab already refreshes every 15 seconds).
+setInterval(async () => {
+  if (document.hidden || !leagueCtx || !weekUnderway() || (view === 'league' && leagueSub === 'matchup')) return;
+  await liveLeagueRefresh();
+  recordWin(leagueCtx);
+}, 60000);
+
+/** Win chance through the matchup: time on the x axis, with quiet stretches between game windows squeezed out. */
+function drawWinChart(box, list, them) {
+  const pts = [];
+  list.forEach(p => { pts.push(p); if (p.e && p.e > p.t) pts.push(Object.assign({}, p, {t: p.e, e: null})); });
+  if (!pts.length) { box.replaceChildren(el('p', 'empty', 'No win chances recorded yet. They\'re recorded while this page is open with fresh scores.')); return; }
+  const W = Math.max(260, box.clientWidth), H = W < 480 ? 220 : 260;
+  const m = {l: 8, r: 44, t: 12, b: 28};
+  const GAP = 16, BREAK = 2 * 3600e3;
+  const segs = [];
+  pts.forEach(p => { const s = segs[segs.length - 1]; if (!s || p.t - s.t1 > BREAK) segs.push({t0: p.t, t1: p.t}); else s.t1 = p.t; });
+  const span = s => Math.max(s.t1 - s.t0, 20 * 60e3);
+  const total = segs.reduce((a, s) => a + span(s), 0);
+  const avail = W - m.l - m.r - GAP * (segs.length - 1);
+  let off = m.l;
+  segs.forEach(s => { s.x0 = off; s.w = avail * span(s) / total; off += s.w + GAP; });
+  const x = t => { const s = segs.find(s => t >= s.t0 && t <= s.t1) || segs[segs.length - 1]; return s.x0 + s.w * (s.t1 > s.t0 ? (t - s.t0) / span(s) : 0); };
+  const y = v => m.t + (H - m.t - m.b) * (1 - v);
+  const ns = 'http://www.w3.org/2000/svg';
+  const S = (tag, attrs) => { const n = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); return n; };
+  const lp = pts[pts.length - 1];
+  const svg = S('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Win chance over the matchup, now ${winPct(lp.w)}`});
+  [0, 0.25, 0.5, 0.75, 1].forEach(v => {
+    svg.appendChild(S('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: 'mk-grid-line', 'stroke-dasharray': v === 0.5 ? '' : '2 4'}));
+    const t = S('text', {x: W - m.r + 6, y: y(v) + 4, class: 'mk-axis'}); t.textContent = Math.round(100 * v) + '%'; svg.appendChild(t);
+  });
+  const uid = Math.random().toString(36).slice(2, 8);
+  const defs = S('defs', {});
+  [['a', 0, y(0.5)], ['b', y(0.5), H]].forEach(([k, top, bottom]) => {
+    const c = S('clipPath', {id: `wp${k}${uid}`}); c.appendChild(S('rect', {x: 0, y: top, width: W, height: bottom - top})); defs.appendChild(c);
+  });
+  svg.appendChild(defs);
+  // One path per game window, with the area between the line and 50% shaded green (ahead) or red (behind).
+  segs.forEach((s, i) => {
+    const sp = pts.filter(p => p.t >= s.t0 && p.t <= s.t1);
+    const line = sp.map((p, j) => `${j ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.w).toFixed(1)}`).join('') + (sp.length === 1 ? `L${(x(sp[0].t) + 2).toFixed(1)},${y(sp[0].w).toFixed(1)}` : '');
+    const xe = sp.length === 1 ? x(sp[0].t) + 2 : x(sp[sp.length - 1].t);
+    const area = `${line}L${xe.toFixed(1)},${y(0.5)}L${x(sp[0].t).toFixed(1)},${y(0.5)}Z`;
+    svg.appendChild(S('path', {d: area, fill: 'var(--good)', 'fill-opacity': 0.18, 'clip-path': `url(#wpa${uid})`}));
+    svg.appendChild(S('path', {d: area, fill: 'var(--bad)', 'fill-opacity': 0.18, 'clip-path': `url(#wpb${uid})`}));
+    svg.appendChild(S('path', {d: line, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+    if (i) svg.appendChild(S('line', {x1: s.x0 - GAP / 2, x2: s.x0 - GAP / 2, y1: m.t, y2: H - m.b, class: 'mk-cross'}));
+    const lab = S('text', {x: s.x0, y: H - 9, class: 'mk-axis'});
+    const d = new Date(s.t0);
+    lab.textContent = s.w > 70 || segs.length === 1 ? `${d.toLocaleDateString([], {weekday: 'short'})} ${d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}` : d.toLocaleDateString([], {weekday: 'short'});
+    if (s.w > 26 || i === 0) svg.appendChild(lab);
+  });
+  svg.appendChild(S('circle', {cx: x(lp.t), cy: y(lp.w), r: 4, fill: 'var(--accent)', stroke: 'var(--card)', 'stroke-width': 2}));
+  // Hover: a vertical line through the whole chart at the nearest recorded moment, with its numbers.
+  const cross = S('line', {y1: m.t, y2: H - m.b, stroke: 'var(--text)', 'stroke-width': 1, 'stroke-opacity': 0.6, visibility: 'hidden'});
+  const dot = S('circle', {r: 4.5, fill: 'var(--accent)', stroke: 'var(--card)', 'stroke-width': 2, visibility: 'hidden'});
+  svg.appendChild(cross); svg.appendChild(dot);
+  const hit = S('rect', {x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: 'transparent'});
+  hit.style.touchAction = 'pan-y';
+  svg.appendChild(hit);
+  const tip = el('div', 'mk-tip wp-tip'); tip.hidden = true;
+  const at = ev => {
+    const r = svg.getBoundingClientRect(), px = ev.clientX - r.left;
+    let best = pts[0];
+    pts.forEach(p => { if (Math.abs(x(p.t) - px) <= Math.abs(x(best.t) - px)) best = p; });
+    const cx = x(best.t), cy = y(best.w);
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); dot.setAttribute('cx', cx); dot.setAttribute('cy', cy);
+    cross.setAttribute('visibility', 'visible'); dot.setAttribute('visibility', 'visible');
+    const d = new Date(best.t);
+    tip.replaceChildren(
+      el('div', 'desc', best.pre ? 'Before kickoff' : `${d.toLocaleDateString([], {weekday: 'short'})} ${d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`),
+      el('b', best.w >= 0.5 ? 'good' : 'bad', `${winPct(best.w)} to win`),
+      el('div', '', best.pre ? `Projected ${fmt(best.pa)}–${fmt(best.pb)}` : `Score ${fmt(best.a)}–${fmt(best.b)}`),
+      el('div', 'desc', best.pre ? `vs ${them}` : `Projected ${fmt(best.pa)}–${fmt(best.pb)}`));
+    tip.hidden = false;
+    tip.style.left = (cx + 214 > W ? Math.max(0, cx - 214) : cx + 12) + 'px';   // beside the line, flipped near the right edge
+    tip.style.top = Math.max(Math.min(cy - 40, H - 110), 0) + 'px';
+  };
+  hit.addEventListener('pointermove', at);
+  hit.addEventListener('pointerdown', at);
+  hit.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+  box.replaceChildren(svg, tip);
+}
+
 function renderMatchupTab(ctx, box) {
   const {L, A, me} = ctx;
   const cur = curWeek(L);
@@ -4289,6 +4438,24 @@ function renderMatchupTab(ctx, box) {
   bar.setAttribute('role', 'img');
   bar.setAttribute('aria-label', `${sides[0][0].name} ${Math.round(100 * sides[0][4])}% to win`);
   s.appendChild(bar);
+  if (w === cur) {
+    recordWin(ctx);
+    const btn = el('button', 'btn ghost', WP.open ? 'Hide win chance graph' : 'Win chance graph');
+    btn.type = 'button';
+    btn.setAttribute('aria-expanded', WP.open ? 'true' : 'false');
+    btn.addEventListener('click', () => { WP.open = !WP.open; renderLeague(); });
+    s.appendChild(btn);
+    if (WP.open) {
+      const card = el('div', 'card wp-card');
+      card.appendChild(el('div', 'desc', `Your chance to beat ${sides[1][0].name} through Week ${w}. Hover or drag across the graph to see any moment.`));
+      const chart = el('div', 'mk-chart');
+      card.appendChild(chart);
+      card.appendChild(el('p', 'note', 'Recorded in this browser while the site is open with live scores (every 15 seconds on this tab, every minute on others). Time with no games is squeezed out; dashed lines mark the gaps. While the site was closed there are no points, so the line jumps straight across.'));
+      s.appendChild(card);
+      const them = sides[1][0].name;
+      requestAnimationFrame(() => drawWinChart(chart, WP.load()[wpId(ctx, w)] || [], them));
+    }
+  }
 
   const grid = el('div', 'trade-grid mu-grid');
   sides.forEach(([t, lu]) => {
