@@ -226,6 +226,11 @@ def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:
         x, y = nth(a, *pa), nth(b, *pb)
         trades.append({"type": "trade", "status": "complete", "leg": leg, "created": stamp(leg, -2), "roster_ids": [a + 1, b + 1],
                        "adds": {x: b + 1, y: a + 1}, "drops": {x: a + 1, y: b + 1}, "draft_picks": [pick] if pick else []})
+    # A waiver pickup and a free-agent add (players already on those rosters, so the demo's lineups count them).
+    for leg, t, pos, i in ((3, 0, "WR", 3), (6, 4, "RB", 3)):
+        x = nth(t, pos, i)
+        trades.append({"type": "waiver" if leg == 3 else "free_agent", "status": "complete", "leg": leg, "created": stamp(leg, -1),
+                       "roster_ids": [t + 1], "adds": {x: t + 1}, "drops": None, "draft_picks": []})
     # Kickoff times for the demo teams: Thursday night, the Sunday windows and Monday night.
     nfl = sorted({p["t"] for p in P.values() if p.get("t")})
     slots_et = [(0, "20:15"), (3, "13:00"), (3, "13:00"), (3, "13:00"), (3, "16:25"), (3, "16:25"), (3, "20:20"), (4, "20:15")]

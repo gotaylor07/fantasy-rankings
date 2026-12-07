@@ -146,9 +146,10 @@ class DemoTests(unittest.TestCase):
         self.assertEqual([p["pick_no"] for p in lg["draft"]], list(range(1, len(drafted) + 1)))
         for row in lg["matchups"]["3"]:
             self.assertAlmostEqual(row["points"], sum(row["players_points"][s] for s in row["starters"]), places=1)
-        for t in lg["transactions"]:
+        for t in (t for t in lg["transactions"] if t["type"] == "trade"):
             self.assertEqual(set(t["adds"]), set(t["drops"]))
             self.assertTrue(all(t["adds"][s] != t["drops"][s] for s in t["adds"]))
+        self.assertEqual({t["type"] for t in lg["transactions"]}, {"trade", "waiver", "free_agent"})
         teams = {p["t"] for p in pd["players"].values() if p.get("t")}
         self.assertEqual(set(lg["kickoffs"]["1"]), teams)   # every team has a kickoff time each week
 

@@ -499,6 +499,7 @@ tr.cur-week.live td{background:color-mix(in srgb,#ef4444 8%,var(--card))}
 .wr-g5{background:linear-gradient(140deg,#ff5e3a,#7a1d6f)}.wr-g6{background:linear-gradient(140deg,#ffe14d,#ff9b26)}
 .wr-g7{background:linear-gradient(140deg,#3a1c71,#d76d77 70%,#ffaf7b)}.wr-g8{background:linear-gradient(140deg,#00b4a6,#1d4e89)}
 .wr-g9{background:linear-gradient(140deg,#5b5f97,#1f2041)}
+.wr-g10{background:linear-gradient(140deg,#00c9a7,#845ec2)}
 .wr-dark{color:#1a1205}
 .wr-in{opacity:0;transform:translateY(18px) scale(.98);transition:opacity .55s ease,transform .55s cubic-bezier(.2,.8,.2,1)}.wr-in.on{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.wr-in{opacity:1;transform:none;transition:none}}
@@ -2873,7 +2874,9 @@ async function sleeperSeason(ctx) {
     week: t.leg, at: t.created, teams: t.roster_ids || [],
     moves: Object.entries(t.adds || {}).map(([sid, to]) => ({sid: String(sid), to, from: (t.drops || {})[sid]})),
     picks: (t.draft_picks || []).map(d => ({to: d.owner_id, from: d.previous_owner_id, round: d.round, season: d.season}))}));
-  return {weeks, draft, trades, kickoffs: R.kickoffs || null};
+  const adds = tx.filter(t => (t.type === 'waiver' || t.type === 'free_agent') && t.status === 'complete')
+    .flatMap(t => Object.entries(t.adds || {}).map(([sid, team]) => ({week: t.leg, team, sid: String(sid)})));
+  return {weeks, draft, trades, adds, kickoffs: R.kickoffs || null};
 }
 
 /** A site player id for an ESPN player id (D/STs are negative: -16000 minus ESPN's team id). */
@@ -2890,7 +2893,30 @@ async function espnSeason(ctx) {
   if (!active.key.startsWith('espn:')) throw new Error('This needs the season\'s weekly lineups, draft and trades, which can only be read from the page for Sleeper leagues and public ESPN leagues.');
   const base = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${D.season}/segments/0/leagues/${active.key.slice(5)}`;
   const done = doneWeeks(L);
-  const boxes = await Promise.all(done.map(w => getJSON(`${base}?view=mMatchupScore&view=mBoxscore&scoringPeriodId=${w}`).catch(() => null)));
+  const ws = []; for (let w = 1; w <= Math.min(18, curWeek(L)); w++) ws.push(w);
+  const [boxes, roster, d, txLists] = await Promise.all([
+    Promise.all(done.map(w => getJSON(`${base}?view=mMatchupScore&view=mBoxscore&scoringPeriodId=${w}`).catch(() => null))),
+    getJSON(`${base}?view=mRoster`).catch(() => null),
+    getJSON(`${base}?view=mDraftDetail`).catch(() => null),
+    Promise.all(ws.map(w => getJSON(`${base}?view=mTransactions2&scoringPeriodId=${w}`).catch(() => null))),
+  ]);
+  // ESPN player ids, matched to the site's players by name and position from every lineup and roster seen
+  // (ESPN's draft and transactions give only ids).
+  const info = {}, snap = {}, now = {};
+  boxes.forEach((b, i) => ((b || {}).schedule || []).forEach(m => [m.home, m.away].forEach(side => {
+    ((side && side.rosterForCurrentScoringPeriod) || {entries: []}).entries.forEach(e => {
+      if ((e.playerPoolEntry || {}).player) info[e.playerId] = e.playerPoolEntry.player;
+      (snap[done[i]] = snap[done[i]] || {})[e.playerId] = side.teamId;
+    });
+  })));
+  const acq = {};   // players on a roster by trade now: {team, when}
+  ((roster || {}).teams || []).forEach(t => ((t.roster || {}).entries || []).forEach(e => {
+    now[e.playerId] = t.id;
+    if (e.acquisitionType === 'TRADE' && e.acquisitionDate) acq[e.playerId] = {team: t.id, when: e.acquisitionDate};
+    if (!info[e.playerId] && (e.playerPoolEntry || {}).player) info[e.playerId] = e.playerPoolEntry.player;
+  }));
+  const sidOf = id => espnSid(id, info[id]);
+
   const weeks = {};
   boxes.forEach((b, i) => {
     const w = done[i];
@@ -2899,30 +2925,76 @@ async function espnSeason(ctx) {
       if (!ro) return;
       const row = {starters: [], players: [], pts: {}, total: side.totalPoints || 0};
       (ro.entries || []).forEach(e => {
-        const pe = e.playerPoolEntry || {};
-        const sid = espnSid(e.playerId, pe.player);
+        const sid = sidOf(e.playerId);
         if (!sid) return;
         row.players.push(sid);
-        row.pts[sid] = pe.appliedStatTotal || 0;
+        row.pts[sid] = (e.playerPoolEntry || {}).appliedStatTotal || 0;
         if (e.lineupSlotId !== 20 && e.lineupSlotId !== 21) row.starters.push(sid);   // 20 bench, 21 IR
       });
       if (row.players.length) (weeks[w] = weeks[w] || {})[side.teamId] = row;
     }));
   });
-  const d = await getJSON(`${base}?view=mDraftDetail`).catch(() => null);
   const draft = (((d || {}).draftDetail || {}).picks || []).map(p => ({round: p.roundId, pick: p.roundPickNumber, overall: p.overallPickNumber,
-    team: p.teamId, sid: espnSid(p.playerId)})).filter(p => p.sid).map(p => Object.assign(p, {pos: (P[p.sid] || {}).p}));
-  const ws = []; for (let w = 1; w <= Math.min(18, curWeek(L)); w++) ws.push(w);
-  const lists = await Promise.all(ws.map(w => getJSON(`${base}?view=mTransactions2&scoringPeriodId=${w}`).catch(() => null)));
-  const seen = new Set(), trades = [];
-  lists.forEach(x => ((x || {}).transactions || []).forEach(t => {
-    const items = (t.items || []).filter(i => i.type === 'TRADE');
-    if (!items.length || t.status !== 'EXECUTED' || seen.has(t.id)) return;
-    seen.add(t.id);
-    trades.push({week: t.scoringPeriodId, at: t.processDate || t.proposedDate, teams: [...new Set(items.flatMap(i => [i.fromTeamId, i.toTeamId]))],
-      moves: items.map(i => ({sid: espnSid(i.playerId), from: i.fromTeamId, to: i.toTeamId})).filter(m => m.sid), picks: []});
+    team: p.teamId, sid: sidOf(p.playerId)})).filter(p => p.sid).map(p => Object.assign(p, {pos: (P[p.sid] || {}).p}));
+
+  const seen = {};
+  txLists.forEach(x => ((x || {}).transactions || []).forEach(t => { seen[t.id] = t; }));
+  const all = Object.values(seen);
+  // Waiver and free-agent adds.
+  const added = {};
+  const adds = [];
+  all.filter(t => (t.type === 'FREEAGENT' || t.type === 'WAIVER') && t.status === 'EXECUTED').forEach(t => (t.items || []).forEach(i => {
+    if (i.type !== 'ADD') return;
+    (added[i.playerId] = added[i.playerId] || []).push(t.scoringPeriodId);
+    const sid = sidOf(i.playerId);
+    if (sid) adds.push({week: t.scoringPeriodId, team: i.toTeamId, sid});
   }));
-  return {weeks, draft, trades, kickoffs: null};
+  // Trades: ESPN's public feed has the accept/uphold records (when, and which team accepted) but not the players or the
+  // other team. The players are those who moved to or from the accepting team between the last lineup before the trade
+  // and the first one after it (or the rosters now), leaving out anyone added from free agency or waivers. When trades
+  // fall in the same stretch, a player still on the team that traded for him goes to the trade nearest his trade date,
+  // which also names each trade's partner; players traded on again since go to the trade between those two teams.
+  const groups = {};
+  all.filter(t => /^TRADE_/.test(t.type)).forEach(t => (groups[t.relatedTransactionId || t.id] = groups[t.relatedTransactionId || t.id] || []).push(t));
+  const snapWeeks = Object.keys(snap).map(Number).sort((a, b) => a - b);
+  const deals = [];
+  Object.values(groups).forEach(g => {
+    const acc = g.find(t => t.type === 'TRADE_ACCEPT'), up = g.find(t => t.type === 'TRADE_UPHOLD');
+    if (!acc || (!up && g.some(t => t.type === 'TRADE_VETO' || t.type === 'TRADE_DECLINE'))) return;
+    const rec = up || acc, sp = rec.scoringPeriodId;
+    const bw = snapWeeks.filter(w => w < sp).pop(), aw = snapWeeks.find(w => w > sp);
+    const before = bw != null ? snap[bw] : null, after = aw != null ? snap[aw] : now;
+    if (!before) return;
+    const cand = [];
+    Object.keys(Object.assign({}, before, after)).forEach(pid => {
+      const a = before[pid], b = after[pid];
+      if (!a || !b || a === b || (a !== acc.teamId && b !== acc.teamId)) return;
+      if ((added[pid] || []).some(x => x > bw && (aw == null || x <= aw))) return;
+      cand.push({pid: +pid, from: a, to: b});
+    });
+    deals.push({sp, at: rec.processDate || rec.proposedDate || acc.proposedDate, team: acc.teamId, cand, moves: [], partner: null});
+  });
+  const claimed = new Set();   // "player|from|to": a player traded twice moves in each trade
+  deals.forEach(dl => dl.cand.forEach(c => {
+    const a = acq[c.pid];
+    if (!a || a.team !== c.to) return;
+    const near = deals.filter(o => o.cand.some(x => x.pid === c.pid && x.to === c.to)).sort((x, y) => Math.abs(x.at - a.when) - Math.abs(y.at - a.when))[0];
+    if (near !== dl) return;
+    dl.moves.push(c); claimed.add(`${c.pid}|${c.from}|${c.to}`);
+    dl.partner = c.from === dl.team ? c.to : c.from;
+  }));
+  deals.slice().sort((x, y) => x.at - y.at).forEach(dl => dl.cand.forEach(c => {
+    if (claimed.has(`${c.pid}|${c.from}|${c.to}`)) return;
+    const other = c.from === dl.team ? c.to : c.from;
+    if (dl.partner != null && other !== dl.partner) return;
+    if (dl.partner == null && deals.some(o => o !== dl && o.partner === other && o.team === dl.team && o.cand.some(x => x.pid === c.pid))) return;
+    dl.moves.push(c); claimed.add(`${c.pid}|${c.from}|${c.to}`);
+  }));
+  const trades = deals.filter(dl => dl.moves.length).map(dl => {
+    const moves = dl.moves.map(c => ({sid: sidOf(c.pid), from: c.from, to: c.to})).filter(m => m.sid);
+    return {week: dl.sp, at: dl.at, teams: [...new Set(moves.flatMap(m => [m.from, m.to]))], moves, picks: []};
+  }).filter(t => t.moves.length);
+  return {weeks, draft, trades, adds, kickoffs: null};
 }
 
 /** Kickoff times {week: {team: ms}}: ESPN's scoreboard for real weeks (finished weeks are kept in this browser). */
@@ -2991,15 +3063,37 @@ function draftValues(draft) {
                                  pts: R.pts[p.sid] || 0});
   });
 }
+/** The steal: an RB or WR who became a starter; a TE only if he's now top 3 and gained far more (1.5x and 30+ picks). */
 function bestPick(vals) {
-  const sk = vals.filter(v => SKILL_POS.has(v.pos));
-  const hit = sk.filter(v => v.now <= STARTER_RANK[v.pos]);
-  return (hit.length ? hit : sk).sort((a, b) => b.gain - a.gain || a.now - b.now)[0] || null;
+  const byGain = list => list.slice().sort((a, b) => b.gain - a.gain || a.now - b.now);
+  const flex = vals.filter(v => v.pos === 'RB' || v.pos === 'WR');
+  const hit = byGain(flex.filter(v => v.now <= STARTER_RANK[v.pos]));
+  const best = hit[0] || byGain(flex)[0] || null;
+  const te = byGain(vals.filter(v => v.pos === 'TE' && v.now <= 3))[0];
+  return te && te.gain >= 30 && (!best || te.gain > 1.5 * Math.max(best.gain, 0)) ? te : best;
 }
 function worstPick(vals) {
   const sk = vals.filter(v => SKILL_POS.has(v.pos));
   const early = sk.filter(v => v.drafted <= STARTER_RANK[v.pos]);
   return (early.length ? early : sk).sort((a, b) => a.score - b.score || a.overall - b.overall)[0] || null;
+}
+
+/** Waiver and free-agent pickups (not kickers or defenses), valued by the points each scored in that team's lineup from
+ *  the week he was added. */
+function pickupValues(S) {
+  const seen = new Set(), out = [];
+  (S.adds || []).slice().sort((a, b) => a.week - b.week).forEach(a => {
+    const k = `${a.team}|${a.sid}`;
+    if (!SKILL_POS.has(plPos(a.sid)) || seen.has(k)) return;
+    seen.add(k);
+    let pts = 0, n = 0;
+    Object.entries(S.weeks).forEach(([w, rows]) => {
+      const r = rows[a.team];
+      if (+w >= a.week && r && r.starters.includes(a.sid)) { pts += r.pts[a.sid] || 0; n++; }
+    });
+    if (n) out.push(Object.assign({}, a, {pts, n}));
+  });
+  return out.sort((x, y) => y.pts - x.pts);
 }
 
 /** Started-player totals for one team: {sid: {pts, n}} over games he played while in the lineup. */
@@ -3158,7 +3252,7 @@ function renderWrapped(ctx, box, S) {
     const row = rows[me.id];
     if (!row) return;
     row.players.forEach(sid => { const v = row.pts[sid] || 0; if (gameOf(sid, +w) && (!top || v > top.v)) top = {sid, v, w: +w, started: row.starters.includes(sid)}; });
-    row.starters.forEach(sid => { const v = row.pts[sid] || 0; if (gameOf(sid, +w) && (!dud || v < dud.v)) dud = {sid, v, w: +w}; });
+    row.starters.forEach(sid => { const v = row.pts[sid] || 0; if (SKILL_POS.has(plPos(sid)) && gameOf(sid, +w) && (!dud || v < dud.v)) dud = {sid, v, w: +w}; });
   });
   const vsText = x => { const g = gameOf(x.sid, x.w); return g && g[1] ? ` vs ${g[1]}` : ''; };
   if (top) grid.appendChild(wrCard('wr-g4', 'Biggest game on your team', c => {
@@ -3169,7 +3263,14 @@ function renderWrapped(ctx, box, S) {
   if (dud) grid.appendChild(wrCard('wr-g5', 'The dud you started', c => {
     wrPlayer(c, dud.sid);
     c.appendChild(el('div', 'wr-big', `${fmt(dud.v)} pts`));
-    c.appendChild(el('div', 'wr-sub', `Week ${dud.w}${vsText(dud)}: the fewest points any starter of yours scored in a game he played.`));
+    c.appendChild(el('div', 'wr-sub', `Week ${dud.w}${vsText(dud)}: the fewest points any QB, RB, WR or TE you started scored in a game he played.`));
+  }));
+  const pk = pickupValues(S).filter(x => x.team === me.id)[0];
+  grid.appendChild(wrCard('wr-g10', 'Best waiver pickup', c => {
+    if (!pk) { c.appendChild(el('div', 'wr-sub', 'None of your waiver or free-agent adds has made your lineup yet.')); return; }
+    wrPlayer(c, pk.sid);
+    c.appendChild(el('div', 'wr-big', `${fmt(pk.pts)} pts`));
+    c.appendChild(el('div', 'wr-sub', `Added in Week ${pk.week}, then ${pk.n} start${pk.n === 1 ? '' : 's'} for you: the most points in your lineup of any pickup.`));
   }));
   const my = S.trades.filter(t => t.teams.includes(me.id));
   grid.appendChild(wrCard('wr-g8', 'Trades', c => {
@@ -3228,6 +3329,14 @@ function renderAwards(ctx, box, S, K) {
     c.appendChild(el('div', 'wr-sub', `Week ${fleece.t.week}: got ${side(fleece.x.got, fleece.x.picksGot)} for ${side(fleece.x.gave, fleece.x.picksGave)}. Full-PPR points scored since Week ${fleece.r.from}.`));
   });
   else award('wr-g2', '🦊', 'Biggest fleece', c => c.appendChild(el('div', 'wr-sub', S.trades.length ? 'No trade has clearly gone one way yet.' : 'No trades in this league this season.')));
+
+  // Best pickup: the waiver or free-agent add who scored the most in his new team's lineup.
+  const pick1 = pickupValues(S)[0];
+  if (pick1) award('wr-g10', '🧲', 'Best waiver pickup', c => {
+    wrPlayer(c, pick1.sid);
+    c.appendChild(el('div', 'wr-big', `${fmt(pick1.pts)} pts`));
+    c.appendChild(el('div', 'wr-sub', `${teamName(L, pick1.team)} added him in Week ${pick1.week}; ${pick1.n} start${pick1.n === 1 ? '' : 's'} since, the most points in a lineup of any pickup.`));
+  });
 
   // Luck: wins against what the points would have earned playing every team every week (all-play).
   const luck = ids.filter(id => A.S[id].apg).map(id => {
