@@ -1096,6 +1096,9 @@ const MK_RANGES = [['1W', 7], ['1M', 30], ['3M', 91], ['ALL', Infinity]];
 const mk = {sub: 'team', kind: null, sel: null, range: '1M', q: '', dir: 'all', minVal: false, minMove: false};
 // The Whole market filters: worth at least this much; moved at least this many points in the selected range.
 const MK_BIG_VALUE = 1000, MK_BIG_MOVE = 500;
+// A player who starts the range below this shows points gained, not a percentage (2 → 555 isn't a 27,650% riser),
+// and moves are ranked against at least this much.
+const MK_MIN_BASE = 200;
 const mkRangeDays = () => (MK_RANGES.find(([k]) => k === mk.range) || [0, Infinity])[1];
 
 /** A player's recorded values, oldest first: [{d, v}]. */
@@ -1114,9 +1117,11 @@ function mkChange(pts, days = 7) {
   const cutoff = days === Infinity ? '' : addDays(last.d, -days);
   const base = pts.slice().reverse().find(p => p.d <= cutoff) || pts[0];
   if (base === last || !base.v) return null;
-  return {pct: 100 * (last.v - base.v) / base.v, from: base, to: last, days: daysBetween(base.d, last.d)};
+  return {pct: 100 * (last.v - base.v) / base.v, rank: 100 * (last.v - base.v) / Math.max(base.v, MK_MIN_BASE),
+    from: base, to: last, days: daysBetween(base.d, last.d)};
 }
-const pctText = c => (c ? `${c.pct > 0 ? '▲' : c.pct < 0 ? '▼' : ''} ${Math.abs(c.pct).toFixed(1)}%` : '–');
+const pctText = c => (!c ? '–' : `${c.pct > 0 ? '▲' : c.pct < 0 ? '▼' : ''} ${c.from.v < MK_MIN_BASE
+  ? `${Math.round(Math.abs(c.to.v - c.from.v)).toLocaleString()} pts` : `${Math.abs(c.pct).toFixed(1)}%`}`);
 const pctClass = c => (!c ? 'muted' : c.pct > 0 ? 'good' : c.pct < 0 ? 'bad' : 'muted');
 const spanText = c => (!c ? '' : c.days === 7 ? 'past week' : c.days < 7 ? `since ${shortDate(c.from.d)}` : `past ${c.days} days`);
 const mkPlayer = sid => (P[sid] ? {sid, name: P[sid].n, pos: P[sid].p, team: P[sid].t, el: P[sid].el} : null);
@@ -1243,7 +1248,7 @@ async function renderMarket() {
   // Your team: the past week. Whole market: the range picked above the chart (1W, 1M, 3M, All).
   const span = mk.sub === 'market' ? mkRangeDays() : 7;
   const rows = players.map(sid => ({sid, p: mkPlayer(sid), c: mkChange(mkSeries(sid), span)})).filter(r => r.p);
-  rows.sort((a, b) => (b.c ? Math.abs(b.c.pct) : -1) - (a.c ? Math.abs(a.c.pct) : -1));
+  rows.sort((a, b) => (b.c ? Math.abs(b.c.rank) : -1) - (a.c ? Math.abs(a.c.rank) : -1));
   let listed = rows;
   if (mk.sub === 'market') {
     listed = rows.filter(r => r.c && (mk.dir === 'all' || (mk.dir === 'up' ? r.c.pct > 0 : r.c.pct < 0))
@@ -1295,6 +1300,7 @@ async function renderMarket() {
   const firstDay = window.MARKET.history[mk.kind].dates[0];
   const spanNote = mk.sub === 'market' ? (span === Infinity ? 'over everything recorded' : `over the selected range (${mk.range})`) : 'over the past week';
   side.appendChild(el('p', 'note', `${label}. Percentages are the change ${spanNote}${mk.sub === 'market' && (mk.minVal || mk.minMove) ? `; showing only players ${[mk.minVal && `worth ${MK_BIG_VALUE.toLocaleString()}+`, mk.minMove && `who moved ${MK_BIG_MOVE}+ points`].filter(Boolean).join(' and ')}` : ''}${firstDay ? `; values are recorded once a day (history from ${shortDate(firstDay)})` : ''}.`
+    + ` Players who started under ${MK_MIN_BASE} show the points gained or lost instead.`
     + (mk.sub === 'team' && rows.some(r => !r.c) ? ' Players with no market value (kickers, defenses, deep reserves) show –.' : '')));
 }
 

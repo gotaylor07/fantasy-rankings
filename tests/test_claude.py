@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from rankings.claude import build, db
@@ -77,6 +78,18 @@ class ScheduleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "DB_DIR", Path(tmp)):
             self.assertEqual(len(db.load_season(2026, 3, fetch=feed)), 3)
             self.assertEqual(len(db.load_season(2026, 2, fetch=feed)), 2)   # a later week cached earlier isn't counted
+        # A week first fetched mid-week (only Thursday's game) is fetched again once it's over; a final one isn't.
+        calls = []
+        def partial(s, w):
+            calls.append(w)
+            return [row("2026-11-12")] + ([row("2026-11-15")] if len(calls) > 1 else [])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "DB_DIR", Path(tmp)):
+            with mock.patch.object(db.time, "time", return_value=time.mktime((2026, 11, 13, 12, 0, 0, 0, 0, -1))):
+                self.assertEqual(len(db.load_season(2026, 1, fetch=partial)), 1)
+            with mock.patch.object(db.time, "time", return_value=time.mktime((2026, 11, 22, 12, 0, 0, 0, 0, -1))):
+                self.assertEqual(len(db.load_season(2026, 1, fetch=partial)), 2)
+                self.assertEqual(len(db.load_season(2026, 1, fetch=partial)), 2)
+            self.assertEqual(calls, [1, 1])
         self.assertEqual(len(db.played_this_week(2026, 4, "2026-11-15", fetch=feed)), 1)   # played on the 14th
         self.assertEqual(db.played_this_week(2026, 4, "2026-11-14", fetch=feed), [])
         self.assertEqual(db.played_this_week(2026, 4, "2026-11-15", fetch=lambda s, w: 1 / 0), [])

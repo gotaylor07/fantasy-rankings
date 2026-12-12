@@ -67,9 +67,22 @@ def weeks_in(season: int) -> int:
     return 18 if season >= 2021 else 17
 
 
+FINAL_AFTER = 8 * 86400   # a week's games run Thursday to Monday; two more days for stat corrections
+
+
+def _final(entry: dict) -> bool:
+    """Whether a cached week was fetched after all its games and stat corrections: 8+ days after its first game.
+    A copy fetched mid-week (only Thursday's game in it) isn't final and is fetched again."""
+    dates = [r[5] for r in entry.get("rows") or [] if r[5]]
+    if not dates:
+        return False
+    first = time.mktime(time.strptime(min(dates)[:10], "%Y-%m-%d"))
+    return entry.get("at", 0) >= first + FINAL_AFTER
+
+
 def load_season(season: int, through_week: int | None = None, fetch=sleeper_stats) -> list:
     """Every player-game row of a season. A finished season is cached for good; the current one
-    (through_week given) is cached per week, and a week is re-fetched until it's 3 days old."""
+    (through_week given) is cached per week, and a week is re-fetched until it's final (see _final)."""
     DB_DIR.mkdir(parents=True, exist_ok=True)
     path = DB_DIR / f"{season}.json"
     cached = json.loads(path.read_text()) if path.exists() else None
@@ -78,10 +91,11 @@ def load_season(season: int, through_week: int | None = None, fetch=sleeper_stat
     weeks = (cached or {}).get("weeks", {})
     last = weeks_in(season) if through_week is None else through_week
     for w in range(1, last + 1):
-        stamp = weeks.get(str(w), {}).get("at", 0)
-        if str(w) in weeks and (through_week is None or w < last - 1 or time.time() - stamp > 3 * 86400):
+        if str(w) in weeks and (through_week is None or weeks[str(w)].get("final")):
             continue
-        weeks[str(w)] = {"at": time.time(), "rows": _rows(fetch(season, w), w)}
+        entry = {"at": time.time(), "rows": _rows(fetch(season, w), w)}
+        entry["final"] = _final(entry)
+        weeks[str(w)] = entry
     out = {"cols": COLS, "complete": through_week is None, "weeks": weeks}
     if through_week is None:
         out = {"cols": COLS, "complete": True, "rows": [r for w in sorted(weeks, key=int) for r in weeks[w]["rows"]]}
