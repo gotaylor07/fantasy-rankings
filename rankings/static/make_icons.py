@@ -11,8 +11,9 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOP_LEFT = (0x1D, 0x63, 0xED)      # the site's blue accent
-BOTTOM_RIGHT = (0x0E, 0xA5, 0xA4)  # and its teal second accent
+BACKGROUND = (0x1F, 0x1B, 0x16)    # warm charcoal, the dark theme's ink
+BARS_INK = (0xF3, 0xED, 0xE2)      # paper
+MARKER = (0xEF, 0x6A, 0x5A)        # the marker red that underlines the active tab
 SS = 4                             # supersampling per axis, for smooth edges
 
 
@@ -24,9 +25,21 @@ def _rounded_rect(x, y, x0, y0, x1, y1, r):
     return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
 
-# Three rising bars (a ranking ladder), in units of the icon's width.
-BARS = [(0.22, 0.56), (0.42, 0.40), (0.62, 0.24)]   # (left, top); all end at the same baseline
-BAR_W, BASE = 0.16, 0.76
+# Three rising bars (a ranking ladder) over a hand-drawn marker stroke, in units of the icon's width.
+BARS = [(0.22, 0.52), (0.42, 0.36), (0.62, 0.20)]   # (left, top); all end at the same baseline
+BAR_W, BASE = 0.16, 0.70
+STROKE = (0.19, 0.81, 0.034)                         # marker: from u, to u, half thickness
+
+
+def _marker(u, v):
+    """A slightly wavy marker line under the bars, with round ends."""
+    import math
+    x0, x1, half = STROKE
+    mid = lambda x: 0.80 + 0.018 * math.sin((x - x0) / (x1 - x0) * 2.6 * math.pi + 0.4)
+    if x0 <= u <= x1:
+        return abs(v - mid(u)) <= half
+    end = x0 if u < x0 else x1
+    return (u - end) ** 2 + (v - mid(end)) ** 2 <= half * half
 
 
 def _pixel(u, v, corner, glyph_scale):
@@ -37,10 +50,11 @@ def _pixel(u, v, corner, glyph_scale):
     gu = (u - 0.5) / glyph_scale + 0.5
     gv = (v - 0.5) / glyph_scale + 0.5
     for left, top in BARS:
-        if _rounded_rect(gu, gv, left, top, left + BAR_W, BASE, 0.035):
-            return (255, 255, 255)
-    t = (u + v) / 2
-    return tuple(round(a + (b - a) * t) for a, b in zip(TOP_LEFT, BOTTOM_RIGHT))
+        if _rounded_rect(gu, gv, left, top, left + BAR_W, BASE, 0.03):
+            return BARS_INK
+    if _marker(gu, gv):
+        return MARKER
+    return BACKGROUND
 
 
 def draw(size, corner=0.0, glyph_scale=1.0, alpha=True):

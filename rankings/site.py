@@ -11,7 +11,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Copied next to every page: the service worker and home-screen icons (see static/make_icons.py).
 STATIC_FILES = ("sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png")
 APP_NAMES = {False: ("Fantasy Football Rankings", "Fantasy FB"), True: ("Fantasy Basketball Rankings", "Fantasy BB")}
-APP_BACKGROUND = "#0b1017"   # the dark theme's background, shown while the app opens
+APP_BACKGROUND = "#161513"   # the dark theme's background, shown while the app opens
 
 
 def write_web_app(out_path: Path, basketball: bool) -> str:
