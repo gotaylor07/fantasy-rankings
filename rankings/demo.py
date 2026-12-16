@@ -205,6 +205,41 @@ def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:
                 week_rows.append(row)
         matchups[str(w)] = week_rows
 
+    # From Week 15: a four-team bracket in Sleeper's shape (winners_bracket), and a consolation game for everyone else.
+    bracket = None
+    if week > reg_weeks:
+        table = {rid: [0, 0.0] for rid in teams}
+        for w in range(1, reg_weeks + 1):
+            for mid in range(1, n_teams // 2 + 1):
+                a, b = [r for r in matchups[str(w)] if r["matchup_id"] == mid]
+                for x, y in ((a, b), (b, a)):
+                    table[x["roster_id"]][0] += x["points"] > y["points"]
+                    table[x["roster_id"]][1] += x["points"]
+        order = sorted(teams, key=lambda t: table[t], reverse=True)
+        bracket = [
+            {"r": 1, "m": 1, "t1": order[0], "t2": order[3], "w": None, "l": None},
+            {"r": 1, "m": 2, "t1": order[1], "t2": order[2], "w": None, "l": None},
+            {"r": 2, "m": 3, "t1": None, "t2": None, "t1_from": {"w": 1}, "t2_from": {"w": 2}, "w": None, "l": None, "p": 1},
+            {"r": 2, "m": 4, "t1": None, "t2": None, "t1_from": {"l": 1}, "t2_from": {"l": 2}, "w": None, "l": None, "p": 3},
+        ]
+        pairs = [(order[0], order[3]), (order[1], order[2])]
+        for w in range(reg_weeks + 1, min(week, reg_weeks + 2) + 1):
+            rows = []
+            for mid, pair in enumerate(pairs + [(order[i], order[i + 1]) for i in range(4, n_teams - 1, 2)], 1):
+                for rid in pair:
+                    ro = roster_objs[rid - 1]
+                    pts = {sid: game_pts(sid, w) for sid in ro["players"]} if w < week else {}
+                    rows.append({"roster_id": rid, "matchup_id": mid, "starters": ro["starters"], "players": list(ro["players"]),
+                                 "players_points": pts, "points": round(sum(pts.get(s, 0) for s in ro["starters"]), 2)})
+            matchups[str(w)] = rows
+            if w < week:
+                score = {r["roster_id"]: r["points"] for r in rows}
+                for g, (a, b) in zip(bracket if w == reg_weeks + 1 else bracket[2:], pairs):
+                    g["w"], g["l"] = (a, b) if score[a] >= score[b] else (b, a)
+                pairs = [(bracket[0]["w"], bracket[1]["w"]), (bracket[0]["l"], bracket[1]["l"])]
+                for g, (a, b) in zip(bracket[2:], pairs):
+                    g["t1"], g["t2"] = a, b
+
     # A snake draft that produced these rosters: each team's players in order of projection, one per round.
     draft = []
     for r in range(max(len(x) for x in rosters)):
@@ -249,6 +284,7 @@ def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:
         "users": users,
         "rosters": roster_objs,
         "matchups": matchups,
+        "bracket": bracket,
         # Sleeper's traded_picks shape: roster_id is the original team, owner_id who has the pick now.
         "traded": [{"season": str(season + 1), "round": 1, "roster_id": 4, "owner_id": 1},
                    {"season": str(season + 2), "round": 2, "roster_id": 1, "owner_id": 3}],

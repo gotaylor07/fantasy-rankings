@@ -75,7 +75,7 @@ def trim_espn(raw: dict) -> dict:
             )
         teams.append(
             {
-                **{k: t.get(k) for k in ("id", "name", "location", "nickname", "abbrev", "owners", "primaryOwner")},
+                **{k: t.get(k) for k in ("id", "name", "location", "nickname", "abbrev", "owners", "primaryOwner", "playoffSeed")},
                 "roster": {"entries": entries},
             }
         )
@@ -91,7 +91,7 @@ def trim_espn(raw: dict) -> dict:
                 for i in (settings.get("scoringSettings") or {}).get("scoringItems") or []
             ]},
             "scheduleSettings": {
-                k: sched.get(k) for k in ("matchupPeriodCount", "playoffTeamCount", "matchupPeriods")
+                k: sched.get(k) for k in ("matchupPeriodCount", "playoffTeamCount", "matchupPeriods", "playoffReseed")
             },
         },
         "members": [{"id": m.get("id"), "displayName": m.get("displayName")} for m in raw.get("members") or []],
@@ -100,6 +100,7 @@ def trim_espn(raw: dict) -> dict:
             {
                 "matchupPeriodId": m.get("matchupPeriodId"),
                 "winner": m.get("winner"),
+                "playoffTierType": m.get("playoffTierType"),   # which bracket a playoff game belongs to
                 # ESPN leaves totalPoints at 0 until a week is final; the running score is totalPointsLive.
                 "home": {k: (m.get("home") or {}).get(k) for k in ("teamId", "totalPoints", "totalPointsLive")},
                 "away": {k: (m.get("away") or {}).get(k) for k in ("teamId", "totalPoints", "totalPointsLive")},

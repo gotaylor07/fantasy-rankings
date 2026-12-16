@@ -90,15 +90,15 @@ class EspnTrimTests(unittest.TestCase):
         raw = {
             "id": 7, "seasonId": 2026, "scoringPeriodId": 8,
             "settings": {"name": "L", "rosterSettings": {"lineupSlotCounts": {"0": 1}, "x": 1},
-                         "scheduleSettings": {"matchupPeriodCount": 14, "playoffTeamCount": 6, "y": 2}},
+                         "scheduleSettings": {"matchupPeriodCount": 14, "playoffTeamCount": 6, "playoffReseed": True, "y": 2}},
             "members": [{"id": "{A}", "displayName": "a", "email": "secret@example.com"}],
-            "teams": [{"id": 1, "name": "T", "owners": ["{A}"], "roster": {"entries": [
+            "teams": [{"id": 1, "name": "T", "playoffSeed": 3, "owners": ["{A}"], "roster": {"entries": [
                 {"playerId": 5, "lineupSlotId": 0, "playerPoolEntry": {"player": {
                     "fullName": "Q B", "defaultPositionId": 1, "proTeamId": 3, "injuryStatus": "ACTIVE",
                     "stats": [{"scoringPeriodId": 8, "statSourceId": 0, "appliedTotal": 21.5, "stats": {"3": 250}},
                               {"scoringPeriodId": 8, "statSourceId": 1, "appliedTotal": 18.0},
                               {"scoringPeriodId": 0, "statSourceId": 0, "appliedTotal": 140.0}]}}}]}}],
-            "schedule": [{"matchupPeriodId": 1, "winner": "HOME", "home": {"teamId": 1, "totalPoints": 0, "totalPointsLive": 63.6, "rosterForMatchupPeriod": {}},
+            "schedule": [{"matchupPeriodId": 1, "winner": "HOME", "playoffTierType": "WINNERS_BRACKET", "home": {"teamId": 1, "totalPoints": 0, "totalPointsLive": 63.6, "rosterForMatchupPeriod": {}},
                           "away": {"teamId": 2, "totalPoints": 90}}],
         }
         t = leagues.trim_espn(raw)
@@ -107,6 +107,9 @@ class EspnTrimTests(unittest.TestCase):
         self.assertEqual(t["teams"][0]["roster"]["entries"][0]["playerPoolEntry"]["player"]["stats"],
                          [{"scoringPeriodId": 8, "statSourceId": 0, "appliedTotal": 21.5}])
         self.assertEqual(t["settings"]["scheduleSettings"]["playoffTeamCount"], 6)
+        # The playoff bracket needs seeds, reseeding and which bracket each game belongs to.
+        self.assertEqual((t["teams"][0]["playoffSeed"], t["settings"]["scheduleSettings"]["playoffReseed"], t["schedule"][0]["playoffTierType"]),
+                         (3, True, "WINNERS_BRACKET"))
         # A week in progress keeps ESPN's live total (totalPoints stays 0 until it's final).
         self.assertEqual(t["schedule"][0]["home"], {"teamId": 1, "totalPoints": 0, "totalPointsLive": 63.6})
 
@@ -127,6 +130,14 @@ class EspnTrimTests(unittest.TestCase):
 
 
 class DemoTests(unittest.TestCase):
+    def test_demo_playoffs_fill_in_as_weeks_are_played(self):
+        self.assertIsNone(demo.league(demo.players(8), 8, 2026)["bracket"])
+        for week, decided in ((15, 0), (16, 2), (17, 4)):
+            bracket = demo.league(demo.players(week), week, 2026)["bracket"]
+            self.assertEqual(sum(g["w"] is not None for g in bracket), decided)
+            if decided >= 2:
+                self.assertEqual({bracket[2]["t1"], bracket[2]["t2"]}, {bracket[0]["w"], bracket[1]["w"]})
+
     def test_demo_league_is_consistent(self):
         pd = demo.players(8)
         lg = demo.league(pd, 8, 2026)
