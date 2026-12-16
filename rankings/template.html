@@ -212,6 +212,7 @@ dialog::backdrop{background:var(--backdrop)}
 .injury{margin:4px 0 8px;padding:8px 12px;border-radius:8px;font-size:13px;background:color-mix(in srgb,var(--bad) 7%,transparent);border:1px solid color-mix(in srgb,var(--bad) 25%,transparent)}
 .injury.q{background:var(--warn-bg);border-color:transparent;color:var(--warn-text)}
 .injury b{font-weight:600}
+.injury a{color:inherit;text-underline-offset:3px}
 .dlg-body .tabs{margin-top:16px}
 .close{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:8px;width:32px;height:32px;font-size:18px;cursor:pointer;flex:none}
 .close:hover{color:var(--text);background:var(--hover)}
@@ -968,6 +969,7 @@ function injuryDetail(sid, status) {
 
 function injuryBadge(status, sid) {
   const qbs = sid && P[sid] && P[sid].qbs != null ? P[sid].qbs : null;   // QBs: chance to start (a team's add up to 100%)
+  if (sid && P[sid] && P[sid].news) status = P[sid].i;   // leaving football: beats a league's own "Questionable"
   if (!status && qbs != null && qbs >= 5 && qbs < 100) {
     const b = el('span', 'badge warn', `${qbs}% to start`);
     b.title = `Estimated ${qbs}% chance to start in Week ${D.week}: the QBs ahead of him on the depth chart may not play.`;
@@ -975,7 +977,7 @@ function injuryBadge(status, sid) {
   }
   if (!status) return null;
   const s = String(status);
-  const short = {Questionable: 'Q', Doubtful: 'D', Out: 'Out', IR: 'IR', PUP: 'PUP', Sus: 'SUS', NA: 'NA', DTD: 'DTD', Probable: 'P'}[s] || s;
+  const short = {Questionable: 'Q', Doubtful: 'D', Out: 'Out', IR: 'IR', PUP: 'PUP', Sus: 'SUS', NA: 'NA', DTD: 'DTD', Probable: 'P', Retired: 'Retired', Retiring: 'Reportedly retiring'}[s] || s;
   const d = injuryDetail(sid, s);
   let text = short;
   if (qbs != null && ['Questionable', 'Doubtful'].includes(s)) text += ` · ${qbs}% to start`;
@@ -983,7 +985,7 @@ function injuryBadge(status, sid) {
   else if (d && d.ret && shortDate(d.ret)) text += ` · back ${shortDate(d.ret)}`;
   const b = el('span', 'badge ' + (s === 'Questionable' ? 'warn' : 'bad'), text);
   const tip = [s + (d && d.type ? ` (${d.type})` : '')];
-  if (d && d.play != null) tip.push(`Estimated ${d.play}% chance to play ${NBA ? 'in the next game' : `in Week ${D.week}`}${NBA ? '' : ' (how often players with this status and practice report have played since 2012)'}`);
+  if (d && d.play != null && !(P[sid] || {}).news) tip.push(`Estimated ${d.play}% chance to play ${NBA ? 'in the next game' : `in Week ${D.week}`}${NBA ? '' : ' (how often players with this status and practice report have played since 2012)'}`);
   if (qbs != null) tip.push(`${qbs}% chance to start: his team's QBs add up to 100%`);
   if (d && d.ret) tip.push(`Expected return: ${shortDate(d.ret)}`);
   if (d && d.note) tip.push(d.note);
@@ -1123,8 +1125,26 @@ function playerBio(p) {
   return parts.join(' ');
 }
 
+/** Leaving football (rankings/news.py): the report, its date and source, and what it did to his ranking. */
+function newsBox(p) {
+  const n = p.news, d = p.inj, sure = p.i === 'Retired';
+  const box = el('div', 'injury');
+  const line = el('div');
+  line.append(el('b', '', sure ? 'Retired' : 'Reportedly retiring'), document.createTextNode(sure ? ' · not expected to play again' : ' · not confirmed by his team'));
+  box.appendChild(line);
+  if (d.note) {
+    const note = el('div', '', `${d.note}${d.upd && shortDate(d.upd) ? ` (${[n.src, shortDate(d.upd)].filter(Boolean).join(', ')})` : ''}`);
+    if (/^https:\/\//.test(n.url || '')) { const a = el('a', '', 'Read the story'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener'; note.append(' ', a); }
+    box.appendChild(note);
+  }
+  if (HAS_CLAUDE) box.appendChild(el('div', 'note', sure ? 'Claude rankings: taken off every board.'
+    : `Claude rankings: taken off the week and rest-of-season boards, and his dynasty value is cut ${Math.round(100 * (1 - n.keep))}%. This is undone if he returns.`));
+  return box;
+}
+
 function injuryBox(sid, p) {
   if (!p.i) return null;
+  if (p.news) return newsBox(p);
   const d = injuryDetail(sid, p.i);
   const box = el('div', 'injury' + (p.i === 'Questionable' ? ' q' : ''));
   const line = el('div');
@@ -1194,6 +1214,8 @@ function renderPlayerHead(sid, p) {
     return r ? `${CL[k].tab}: ${posLabel(p.p)}${r.rank}` : null;
   }).filter(Boolean) : [];
   if (clRanks.length) info.appendChild(el('p', 'desc', 'Claude rankings: ' + clRanks.join(' · ')));
+  const role = clRanks.length && ((CL.ros.rankings || {})[p.p] || []).find(x => x.sid === sid && x.role);
+  if (role) info.appendChild(el('p', 'desc', `${role.role}: projected for a bigger role.`));
   head.appendChild(info);
   const close = el('button', 'close', '×');
   close.type = 'button'; close.setAttribute('aria-label', 'Close');
@@ -1978,8 +2000,9 @@ function renderClaude() {
     }));
   } else if (clKind === 'ros') {
     const po = rows.some(r => r.playoff != null) && D.week <= 17;
+    const rosName = r => { const c = clName(r, null); if (r.role) c.appendChild(el('div', 'cl-sub', r.role)); return c; };
     body.appendChild(clTable([['#', ''], ['Player', 'l'], ['Proj pts', '', 'Proj'], ['Games', ''], ['Per game', '', 'Per gm'], ...(po ? [['Weeks 15–17', '', 'Wk 15–17']] : []), ['Consensus', '', 'Cons.']], rows, r => [
-      td(r.rank, 'rank'), clName(r, null), td(r.proj.toFixed(1), 'avg'), td(r.games.toFixed(1), 'muted'),
+      td(r.rank, 'rank'), rosName(r), td(r.proj.toFixed(1), 'avg'), td(r.games.toFixed(1), 'muted'),
       td(r.ppg.toFixed(1)), ...(po ? [td(r.playoff != null ? r.playoff.toFixed(1) : '–', 'muted')] : []), clConsensus(r),
     ]));
   } else {
@@ -2211,7 +2234,7 @@ const SLOT_ELIG = NBA
 function eligible(pl, slot) { const e = SLOT_ELIG[slot]; return !!e && (pl.el || [pl.pos]).some(p => e.includes(p)); }
 const SLOT_LABEL = {FLEX: 'FLEX', WRRB_FLEX: 'RB/WR', REC_FLEX: 'WR/TE', SUPER_FLEX: 'SUPERFLEX', DEF: 'D/ST'};
 const BENCH = new Set(['BN', 'IR', 'TAXI']);
-const UNAVAILABLE = new Set(['Out', 'IR', 'Doubtful', 'PUP', 'Sus', 'NA']);
+const UNAVAILABLE = new Set(['Out', 'IR', 'Doubtful', 'PUP', 'Sus', 'NA', 'Retired', 'Retiring']);
 
 const ESPN_SLOTS = {0: 'QB', 2: 'RB', 3: 'WRRB_FLEX', 4: 'WR', 5: 'REC_FLEX', 6: 'TE', 7: 'SUPER_FLEX', 16: 'DEF', 17: 'K', 23: 'FLEX'};
 const ESPN_SLOT_ORDER = [0, 2, 4, 6, 23, 3, 5, 7, 16, 17];

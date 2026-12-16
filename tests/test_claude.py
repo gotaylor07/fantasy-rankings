@@ -44,6 +44,27 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(build._play_chance({"inj": {"play": 40}}, 13, 13, None, 0.9), 0.4)
 
 
+class OpeningTests(unittest.TestCase):
+    def setUp(self):
+        from rankings.claude.db import COLS
+        from rankings.claude.features import Index
+        def row(pid, w, touches):
+            r = dict.fromkeys(COLS, 0)
+            r.update(pid=pid, pos="RB", team="TB", opp="NO", week=w, date="2026-10-01", pts=touches, rush_att=touches, off_snp=touches, tm_off_snp=60)
+            return [r[c] for c in COLS]
+        self.index = Index({2026: [row(p, w, t) for w in range(1, 5) for p, t in (("lead", 20), ("a", 3), ("b", 2), ("c", 0))]}, {})
+
+    def test_next_in_line_gets_the_missing_backs_touches(self):
+        left, place, by = self.index.opening("a", 2026, 5, "TB", {"a", "b", "c"})
+        self.assertEqual((round(left), place, list(by)), (20, 1, ["lead"]))
+        self.assertEqual(self.index.opening("b", 2026, 5, "TB", {"a", "b", "c"})[1], 2)
+        self.assertEqual(self.index.opening("a", 2026, 5, "TB", {"lead", "a", "b", "c"})[0], 0.0)   # he's playing
+
+    def test_depth_chart_only_settles_near_ties(self):
+        self.assertEqual(self.index.opening("b", 2026, 5, "TB", {"a", "b", "c"}, {"b": 0, "a": 1})[1], 1)
+        self.assertEqual(self.index.opening("c", 2026, 5, "TB", {"a", "b", "c"}, {"c": 0, "a": 1, "b": 2})[1], 3)
+
+
 class QBTests(unittest.TestCase):
     def test_qb_adjustment_both_ways_and_capped(self):
         f = {"qb_hist": -1.0}

@@ -25,6 +25,9 @@ FEATURES = [
     "team_pts", "pts_x_team", "games", "age", "pts3", "snap3", "touch3",
 ]
 HOME = ["home", "pts_x_home"]
+# Running backs only: the touches per game left behind by teammates who are now missing, if he's next in line, second, or lower.
+OPEN = ["open1", "open2", "open3"]
+NEAR_TIE = 4.0   # backs this close in recent touches are ordered by the depth chart; otherwise the busier one is next in line
 # Ways to measure the opponent. Which one each position uses is a tuned setting (tuning.py).
 OPPONENT_OPTIONS = {
     "none": [], "overall": ["opp_def", "pts_x_oppdef"], "position": ["opp_ratio", "pts_x_opp"],
@@ -45,7 +48,7 @@ DEFAULT_POSITION = {
 
 def feature_names(pos: str, cfg: dict | None = None) -> list:
     cfg = cfg or DEFAULT_POSITION[pos]
-    return FEATURES + (HOME if cfg.get("home", True) else []) + OPPONENT_OPTIONS[cfg.get("opponent", "overall")]
+    return FEATURES + (OPEN if pos == "RB" else []) + (HOME if cfg.get("home", True) else []) + OPPONENT_OPTIONS[cfg.get("opponent", "overall")]
 # Also computed for every game but applied separately (build.QB_EFFECT), because QB changes are too rare for
 # the regression to weigh them properly: qb_hist (QB quality he's had), qb_now (the QB he'll have), qb_change.
 QB_WINDOW = 32        # a QB's quality is judged on his last 32 games...
@@ -72,6 +75,8 @@ class Index:
         allow = defaultdict(float)                     # (s, w, defense, pos) -> points allowed
         played = set()                                 # (s, w, team) with a game
         self.pos_of = {}
+        self.room = defaultdict(dict)                  # (s, w, team) -> {running back: touches}
+        self._usage = {}
         self.def_allow = {}                            # (s, w, defense) -> points it allowed
         for s in sorted(db):
             for r in db[s]:
@@ -80,6 +85,8 @@ class Index:
                 self.pos_of[pid] = pos
                 played.add((s, w, team))
                 allow[(s, w, opp, pos)] += r[C["pts"]]
+                if pos == "RB":
+                    self.room[(s, w, team)][pid] = _f(r, "rush_att") + _f(r, "rec_tgt")
                 if pos == "DEF":
                     self.team_pts[(s, w, opp)] = _f(r, "pts_allow")
                     self.def_allow[(s, w, team)] = _f(r, "pts_allow")
@@ -147,6 +154,44 @@ class Index:
         pid = self.starter.get((s, w, team))
         return self.qb_quality(pid, s, w) if pid else None
 
+    # ------------------------------------------------------------------ running back rooms
+
+    def rb_usage(self, pid, s, w):
+        """Recent touches before (s, w), for ordering a team's backs: last-three average plus the longer weighted one."""
+        key = (pid, s, w)
+        if key not in self._usage:
+            i = bisect_left(self.game_keys.get(pid, []), (s, w))
+            hist = self.games.get(pid, [])[max(0, i - WINDOW):i]
+            t = [_f(r, "rush_att") + _f(r, "rec_tgt") for _, _, r in hist]
+            wts = [self.decay ** k * (PRIOR_SEASON if g[0] != s else 1) for k, g in enumerate(reversed(hist))][::-1]
+            self._usage[key] = sum(t[-3:]) / len(t[-3:]) + sum(a * b for a, b in zip(wts, t)) / sum(wts) if t else None
+        return self._usage[key]
+
+    def opening(self, pid, s, w, team, now=None, depth=None):
+        """(touches per game left by missing backs, his place in line, {missing back: touches}) for a running back.
+
+        Counts touches in the games of his window this season, for this team, that went to backs not among `now` (those
+        available for this game; for past games, whoever played). As he plays without them it fades and his own usage takes over."""
+        now = set(self.room.get((s, w, team), ())) if now is None else set(now) | {pid}
+        i = bisect_left(self.game_keys.get(pid, []), (s, w))
+        hist = self.games.get(pid, [])[max(0, i - WINDOW):i]
+        gone, den = defaultdict(float), 0.0
+        for k, (gs, gw, r) in enumerate(reversed(hist)):
+            wt = self.decay ** k * (PRIOR_SEASON if gs != s else 1)
+            den += wt
+            if now and gs == s and r[C["team"]] == team:
+                for q, t in self.room[(gs, gw, team)].items():
+                    if q not in now and t:
+                        gone[q] += wt * t
+        if not gone:
+            return 0.0, None, {}
+        use = {q: u for q in now for u in [self.rb_usage(q, s, w)] if u is not None}
+        line = sorted(use, key=lambda q: (-use[q], q))
+        if depth and len(line) > 1 and use[line[0]] - use[line[1]] < NEAR_TIE and depth.get(line[1], 99) < depth.get(line[0], 99):
+            line[0], line[1] = line[1], line[0]
+        gone = {q: t / den for q, t in gone.items()}
+        return sum(gone.values()), line.index(pid) + 1, gone
+
     # ------------------------------------------------------------------ team context
 
     def _trailing(self, team, s, w, value):
@@ -202,7 +247,8 @@ class Index:
         except ValueError:
             return None
 
-    def features(self, pid, pos, s, w, team, opp, on: date, team_pts_override=None, qb_now=None):
+    def features(self, pid, pos, s, w, team, opp, on: date, team_pts_override=None, qb_now=None,
+                 rb_now=None, rb_depth=None):
         """Feature dict for pid's game in season s, week w (using only earlier games), or None if no history."""
         games = self.games.get(pid, [])
         i = bisect_left(self.game_keys.get(pid, []), (s, w))
@@ -259,6 +305,10 @@ class Index:
             qb_now = self.game_qb(s, w, team)   # training: whoever actually started
         f["qb_now"] = qb_now if qb_now is not None else f["qb_hist"]
         f["qb_change"] = f["qb_now"] - f["qb_hist"]
+        if pos == "RB":
+            left, place, f["open_by"] = self.opening(pid, s, w, team, rb_now, rb_depth)
+            for n, name in enumerate(OPEN, 1):
+                f[name] = left if place and min(place, 3) == n else 0.0
         h = self.schedule.get(s, {}).get((w, team))
         f["home"] = 0.0 if h is None else (1.0 if h else -1.0)
         f["pts_x_home"] = f["pts"] * f["home"]

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 # Apple's bundled Python links LibreSSL; urllib3 warns about it on every run but works.
 warnings.filterwarnings("ignore", message="urllib3 v2 only supports OpenSSL")
 
-from rankings import demo, depth, history, leagues, market, picks, players, site, slate
+from rankings import demo, depth, history, leagues, market, news, picks, players, site, slate
 from rankings.aggregate import aggregate, upcoming_week
 from rankings.sources import espn_injuries, espn_ownership, sleeper_players, source_registry
 
@@ -170,11 +170,20 @@ def run_football(args, today: date) -> int:
             print(f"  ok   players  ESPN own %    {matched} players")
         except Exception as exc:  # the popup just leaves ownership out
             print(f"  FAIL players  ESPN ownership {type(exc).__name__}: {exc}", file=sys.stderr)
+        injuries = []
         try:
-            matched = players.attach_injuries(player_data, espn_injuries(), week)
+            injuries = espn_injuries()
+            matched = players.attach_injuries(player_data, injuries, week)
             print(f"  ok   players  ESPN injuries {matched} players")
         except Exception as exc:  # falls back to Sleeper's injury status, without details
             print(f"  FAIL players  ESPN injuries {type(exc).__name__}: {exc}", file=sys.stderr)
+        try:   # after the injury report, which can still list a retired player as Questionable
+            stories = news.espn_stories()
+        except Exception as exc:   # players already known to have left still count
+            print(f"  FAIL players  ESPN news {type(exc).__name__}: {exc}", file=sys.stderr)
+            stories = []
+        gone = news.attach(player_data, stories + news.injury_stories(injuries), season, week)
+        print(f"  ok   players  ESPN news     {len(stories)} stories, {len(gone)} leaving football{': ' + '; '.join(gone) if gone else ''}")
         player_history = history.build(season, player_data, meta or {})
         print(f"  ok   history  {len(player_history['seasons'])} players with past seasons")
 
