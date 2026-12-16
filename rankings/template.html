@@ -340,28 +340,50 @@ button.g-slot:hover,button.g-slot:focus-visible{border-color:var(--accent);backg
 .sl-tk-title{font:500 19px/1.3 var(--head);margin:2px 0}
 .sl-tk-count{align-self:flex-start;font-size:12px;color:var(--muted)}
 .sl-tk-empty{font-weight:500;padding-top:20px}
-.sl-day{margin:16px 0 8px}
-.sl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.sl-game{cursor:pointer;transition:border-color .15s var(--ease)}
-.sl-game.in{border-color:color-mix(in srgb,var(--live) 55%,var(--line))}
-.sl-status{display:flex;align-items:center;gap:8px;font-size:13px}
-.sl-status .desc{margin-left:auto}
-.sl-team{display:flex;align-items:center;gap:12px}
-.sl-team.won .sl-score,.sl-team.won .sl-name b{font-weight:600}
-.sl-game.post .sl-team:not(.won){opacity:.72}
-.sl-logo{flex:none;width:30px;height:30px;display:grid;place-items:center}
+/* Slate: day buttons, then that day's games as one joined grid of compact boxes. */
+.sl-days{margin-bottom:12px}
+.sl-days .tab{display:flex;flex-direction:column;align-items:flex-start;text-align:left;line-height:1.3;padding:6px 14px;min-width:84px}
+.sl-days .tab b{font-weight:600}
+.sl-days .tab span{font-size:12px;font-weight:400;color:var(--muted)}
+.sl-days .sl-live-dot{margin:0 0 0 6px}
+.sl-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));max-width:calc(var(--cols)*300px);overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.sl-grid.c1{--cols:1}.sl-grid.c2{--cols:2}.sl-grid.c3{--cols:3}.sl-grid.c4{--cols:4}
+.sl-game{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:12px 14px 12px 8px;margin:0 -1px -1px 0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:116px}
+/* See-through tints: boxes overlap by the 1px line between them, so a solid fill would hide it. */
+.sl-game.in{background:color-mix(in srgb,var(--live) 6%,transparent)}
+.sl-teams{display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0}
+.sl-team{display:grid;grid-template-columns:6px 30px minmax(0,1fr);align-items:center;gap:6px}
+.sl-logo{width:30px;height:30px;display:grid;place-items:center}
 .sl-logo img{width:30px;height:30px;object-fit:contain}
-.sl-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.sl-score{margin-left:auto;font:600 22px/1 var(--head)}
-.sl-odds{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;padding-top:8px;border-top:1px solid var(--line);color:var(--text)}
-.sl-odds.muted{color:var(--muted)}
-.sl-sit{font-size:13px;display:flex;flex-direction:column;gap:4px}
+.sl-poss{width:6px;height:6px;border-radius:50%}
+.sl-poss.on{background:var(--text)}.sl-poss.rz{background:var(--live)}
+.sl-team b{display:block;font:600 20px/1.1 var(--head)}
+.sl-team .sl-rec{font:500 15px/1.2 var(--ui);color:var(--muted)}
+.sl-team .sl-teamlink{display:block;max-width:100%;font-size:12px;font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sl-game.post .sl-team.lost{opacity:.6}
+.sl-side{text-align:right;font-size:13px;line-height:1.4;color:var(--muted);white-space:nowrap}
+.sl-side b{font-weight:600;color:var(--text)}
+.sl-side .sl-live-dot{width:6px;height:6px;margin-right:5px}
+.sl-side .ln{color:var(--text)}
+.sl-side .tv{max-width:96px;margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1100px){.sl-grid.c4{--cols:3}}
+@media (max-width:800px){
+  .sl-grid.c3,.sl-grid.c4{--cols:2}
+  /* Narrow boxes: the right column floats, so the home team's name can run under it. */
+  .sl-game{position:relative;grid-template-columns:minmax(0,1fr);padding:10px 8px 10px 4px}
+  .sl-side{position:absolute;top:10px;right:10px;font-size:12px}
+  .sl-side .tv{max-width:52px}
+  .sl-team{gap:4px;grid-template-columns:6px 28px minmax(0,1fr)}
+  .sl-logo,.sl-logo img{width:28px;height:28px}
+  .sl-team:first-child .sl-teamlink{max-width:calc(100% - 50px)}
+  .sl-days .tab{min-width:0;padding:6px 12px}
+}
 .sl-wp{height:6px;border-radius:4px;background:var(--line);overflow:hidden}
 .sl-wp span{display:block;height:100%;background:var(--accent)}
-.sl-lead{font-size:12px}
 .mu-live{display:inline-flex;align-items:center;font-size:12px;font-weight:600;color:var(--live);margin-left:8px}
-.sl-game{cursor:pointer;transition:transform .12s,border-color .15s}
-.sl-game:hover,.sl-game:focus-visible{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));outline:none}
+.sl-game{cursor:pointer;transition:background-color .15s var(--ease)}
+.sl-game:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
+.sl-game:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 .sl-tk-card.clickable{cursor:pointer}
 dialog.gview{width:min(760px,calc(100vw - 24px));height:min(900px,calc(100vh - 32px));display:none;flex-direction:column}
 dialog.gview[open]{display:flex}
@@ -444,7 +466,6 @@ tr.playing .ptag .plink{background:color-mix(in srgb,var(--live) 16%,transparent
 .pl-live-pts{font:600 34px/1 var(--head)}
 .badge.lock{color:var(--muted);background:var(--card-2)}
 .badge.lock svg{vertical-align:-1px}
-.sl-ball{color:var(--accent);font-size:8px;line-height:1}
 .proj-cell{color:var(--proj);font-weight:500}
 tr.cur-week td{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
 tr.cur-week.live td{background:color-mix(in srgb,var(--live) 8%,var(--card))}
@@ -6477,9 +6498,9 @@ function parseSlateEvent(e) {
   const home = side('home'), away = side('away');
   return {
     id: String(e.id), date: e.date, state: st.state, detail: st.shortDetail, period: status.period || 0,
-    clock: status.clock || 0, home, away, tv: (((c.broadcasts || [])[0] || {}).names || []).join(', '),
+    clock: status.clock || 0, home, away, tbd: c.timeValid === false || /TBD/.test(st.shortDetail || ''), tv: (((c.broadcasts || [])[0] || {}).names || []).join(', '),
     situation: st.state === 'in' && sit.downDistanceText ? {
-      text: sit.downDistanceText, ball: sit.possession === home.id ? home.abbr : sit.possession === away.id ? away.abbr : null,
+      text: sit.downDistanceText, down: sit.shortDownDistanceText, redZone: !!sit.isRedZone, ball: sit.possession === home.id ? home.abbr : sit.possession === away.id ? away.abbr : null,
       lastPlay: (sit.lastPlay || {}).text, homeWin: ((sit.lastPlay || {}).probability || {}).homeWinPercentage,
     } : null,
   };
@@ -6644,6 +6665,7 @@ setInterval(() => {
 
 const fmtLine = v => (v == null ? '–' : String(v));
 
+/** One game in the slate grid: logos and scores on the left; clock, TV, and the lines or the down on the right. */
 function slateCard(ev) {
   const card = el('div', 'sl-game ' + ev.state);
   card.tabIndex = 0;
@@ -6651,55 +6673,80 @@ function slateCard(ev) {
   card.setAttribute('aria-label', `${ev.away.name} at ${ev.home.name}: open plays and box score`);
   card.addEventListener('click', () => openGame(ev.id));
   card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openGame(ev.id); } });
-  const top = el('div', 'sl-status');
-  if (ev.state === 'in') { top.appendChild(el('span', 'sl-live-dot', '')); top.appendChild(el('b', '', ev.detail)); }
-  else if (ev.state === 'post') top.appendChild(el('b', '', ev.detail || 'Final'));
-  else top.appendChild(el('b', '', `${new Date(ev.date).toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})} · ${timeLabel(ev.date)}`));
-  if (ev.tv && ev.state !== 'post') top.appendChild(el('span', 'desc', ev.tv));
-  card.appendChild(top);
+  const teams = el('div', 'sl-teams'), sit = ev.situation;
   [ev.away, ev.home].forEach(t => {
-    const row = el('div', 'sl-team' + (ev.state === 'post' && t.winner ? ' won' : ''));
+    const row = el('div', 'sl-team' + (ev.state === 'post' && !t.winner && (ev.away.winner || ev.home.winner) ? ' lost' : ''));
+    const ball = sit && sit.ball === t.abbr;
+    const dot = el('span', 'sl-poss' + (ball ? (sit.redZone ? ' rz' : ' on') : ''));
+    if (ball) { dot.title = sit.redZone ? 'Has the ball in the red zone' : 'Has the ball'; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', dot.title); }
+    row.appendChild(dot);
     const logo = el('div', 'sl-logo');
-    if (t.logo) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.src = t.logo; img.addEventListener('error', () => img.remove()); logo.appendChild(img); }
+    if (t.logo) { const img = el('img'); img.alt = ''; img.src = t.logo; img.addEventListener('error', () => img.remove()); logo.appendChild(img); }
     row.appendChild(logo);
-    const nm = el('div', 'sl-name');
+    const nm = el('div');
+    nm.appendChild(ev.state === 'pre' ? el('b', 'sl-rec', t.record || '–') : el('b', '', String(t.score ?? '')));
     nm.appendChild(teamButton(t));
-    const chip = teamChip(t.abbr); if (chip) nm.appendChild(chip);
-    if (t.record) nm.appendChild(el('span', 'desc', t.record));
-    if (ev.situation && ev.situation.ball === t.abbr) nm.appendChild(el('span', 'sl-ball', NBA ? '' : '●'));
     row.appendChild(nm);
-    row.appendChild(el('div', 'sl-score', ev.state === 'pre' ? '' : String(t.score ?? '')));
-    card.appendChild(row);
+    teams.appendChild(row);
   });
+  card.appendChild(teams);
+  const side = el('div', 'sl-side'), line = (text, cls = '') => { const d = el('div', cls, text); side.appendChild(d); return d; };
+  const when = line('');
+  if (ev.state === 'in') {
+    const [clock, per] = String(ev.detail || '').split(' - ');   // "8:28 - 2nd"; "Halftime" has no clock
+    when.append(el('span', 'sl-live-dot', ''), el('b', '', clock), document.createTextNode(per ? ' ' + per : ''));
+  } else when.appendChild(el('b', '', ev.state === 'post' ? ev.detail || 'Final' : ev.tbd ? 'Time TBD' : timeLabel(ev.date)));
+  if (ev.tv && ev.state !== 'post') line(ev.tv.replace(/, /g, '/'), 'tv').title = ev.tv;
   const odds = slate.odds[ev.id];
-  if (odds) {
-    const o = el('div', 'sl-odds');
-    o.appendChild(el('span', '', `Spread ${fmtLine(odds.details)}`));
-    o.appendChild(el('span', '', `O/U ${fmtLine(odds.ou)}`));
-    o.appendChild(el('span', '', `ML ${ev.away.abbr} ${fmtLine(odds.mlAway)} · ${ev.home.abbr} ${fmtLine(odds.mlHome)}`));
-    if (ev.state !== 'pre') o.appendChild(el('span', 'muted', 'pre-game'));
-    card.appendChild(o);
-  } else if (ev.state === 'pre') card.appendChild(el('div', 'sl-odds muted', 'Lines not posted yet'));
-  if (ev.situation) {
-    const s = el('div', 'sl-sit');
-    s.appendChild(el('div', '', `${ev.situation.text}${ev.situation.ball ? ` · ${ev.situation.ball} ball` : ''}`));
-    if (ev.situation.lastPlay) s.appendChild(el('div', 'desc', ev.situation.lastPlay));
-    if (ev.situation.homeWin != null) {
-      const bar = el('div', 'sl-wp'); const f = el('span'); f.style.width = `${Math.round(100 * (1 - ev.situation.homeWin))}%`; bar.appendChild(f);
-      s.appendChild(bar);
-      s.appendChild(el('div', 'desc', `Win chance: ${ev.away.abbr} ${Math.round(100 * (1 - ev.situation.homeWin))}% · ${ev.home.abbr} ${Math.round(100 * ev.situation.homeWin)}%`));
-    }
-    card.appendChild(s);
+  if (ev.state === 'in' && sit && / - /.test(ev.detail)) line(sit.down || sit.text.replace(/ at .*/, ''), 'ln');
+  else if (ev.state === 'pre' && odds) {
+    if (odds.details) line(odds.details, 'ln');
+    if (odds.ou != null) line(`O/U ${odds.ou}`);
   }
-  if (NBA && ev.state !== 'pre') {
-    const lead = [ev.away, ev.home].filter(t => t.leader).map(t => `${t.abbr}: ${t.leader.name} ${t.leader.line}`);
-    if (lead.length) card.appendChild(el('div', 'sl-lead desc', lead.join(' · ')));
-  }
+  card.appendChild(side);
   return card;
+}
+
+/** A holiday's name for a date with games, or null. */
+function holidayName(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (m === 11) {
+    const thanks = 22 + (4 - new Date(y, 10, 22).getDay() + 7) % 7;   // the fourth Thursday
+    return d === thanks - 1 ? 'Thanksgiving Eve' : d === thanks ? 'Thanksgiving' : d === thanks + 1 ? 'Black Friday' : null;
+  }
+  return {'12-24': 'Christmas Eve', '12-25': 'Christmas', '12-31': 'New Year\'s Eve', '01-01': 'New Year\'s Day'}[iso.slice(5)] || null;
+}
+
+/** The day a game is listed under (US Eastern). Games the NFL hasn't scheduled yet carry a placeholder date, so they're 'tbd'. */
+const slateDayOf = ev => (ev.tbd && !NBA ? 'tbd' : etDate(ev.date));
+
+/** The day to open on: one with a live game, else today or the next day with games. Other weeks open on their busiest day. */
+function defaultSlateDay(events, days, current) {
+  const on = d => events.filter(e => slateDayOf(e) === d);
+  if (!current) return days.reduce((best, d) => (on(d).length > on(best).length ? d : best), days[0]);
+  const live = days.find(d => on(d).some(e => e.state === 'in'));
+  const today = etDate(new Date().toISOString());
+  return live || days.find(d => d >= today) || days[days.length - 1];
+}
+
+function slateDayBar(events, days, day) {
+  const bar = el('div', 'tabs sl-days');
+  bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Day');
+  tabs(bar, days.map(d => [d, '']), day, v => { slate.day = v; renderSlate(); });
+  days.forEach((d, i) => {
+    const games = events.filter(e => slateDayOf(e) === d), b = bar.children[i];
+    const count = `${games.length} game${games.length === 1 ? '' : 's'}`;
+    const date = d === 'tbd' ? null : new Date(d + 'T12:00:00');
+    const top = el('b', '', date ? date.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) : 'Day TBD');
+    if (games.some(e => e.state === 'in')) top.appendChild(el('span', 'sl-live-dot', ''));
+    b.append(top, el('span', '', [date && holidayName(d), count].filter(Boolean).join(' · ')));
+  });
+  return bar;
 }
 
 function renderSlate() {
   const box = document.getElementById('slateBody');
+  const oldBar = (box.querySelector('.sl-days') || {}).scrollLeft || 0;   // kept when live scores redraw the tab
   box.replaceChildren();
   const current = slate.week === D.week;
   const week = current ? {events: slate.events, error: slate.error} : (slate.byWeek[slate.week] || {events: [], loading: true});
@@ -6722,33 +6769,27 @@ function renderSlate() {
   slateWeekNav(box);
   if (week.error) box.appendChild(el('p', 'err', week.error));
 
+  const events = week.events;
+  if (!events.length) { box.appendChild(el('p', 'empty', (current ? slate.fetched : !week.loading) ? 'No games found for this week.' : 'Loading games…')); return; }
+  const days = [...new Set(events.map(slateDayOf))].sort();   // 'tbd' sorts last
+  const day = days.includes(slate.day) ? slate.day : defaultSlateDay(events, days, current);
+  const bar = slateDayBar(events, days, day);
+  box.appendChild(bar);
+  bar.scrollLeft = oldBar;
+  const on = bar.children[days.indexOf(day)];
+  if (on.offsetLeft + on.offsetWidth > bar.offsetLeft + bar.clientWidth + bar.scrollLeft || on.offsetLeft - bar.offsetLeft < bar.scrollLeft) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 16;
   // Highlights follow the current week's games.
-  if (current) {
+  if (current && highlights().length) {
     const ticker = el('div', 'sl-ticker'); ticker.id = 'sl-ticker';
     box.appendChild(ticker);
     paintTicker(ticker);
   }
-
-  const events = week.events;
-  if (!events.length) { box.appendChild(el('p', 'empty', (current ? slate.fetched : !week.loading) ? 'No games found for this week.' : 'Loading games…')); return; }
-  // Group by day; basketball gets day tabs since there are ~50 games a week.
-  const days = [...new Set(events.map(e => etDate(e.date)))];
-  let shown = days;
-  if (NBA) {
-    if (!days.includes(slate.day)) slate.day = days.includes(TODAY) ? TODAY : days.find(d => d >= TODAY) || days[days.length - 1];
-    const bar = el('div', 'tabs');
-    tabs(bar, days.map(d => [d, `${new Date(d + 'T12:00:00').toLocaleDateString([], {weekday: 'short', month: 'numeric', day: 'numeric'})} (${events.filter(e => etDate(e.date) === d).length})`]),
-      slate.day, v => { slate.day = v; renderSlate(); });
-    box.appendChild(bar);
-    shown = [slate.day];
-  }
-  shown.forEach(d => {
-    box.appendChild(el('h3', 'sl-day', new Date(d + 'T12:00:00').toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'})));
-    const grid = el('div', 'sl-grid');
-    events.filter(e => etDate(e.date) === d).forEach(ev => grid.appendChild(slateCard(ev)));
-    box.appendChild(grid);
-  });
-  box.appendChild(el('p', 'foot', `Click a game for live plays and the box score. Scores and play-by-play from ESPN. Lines are ${Object.values(slate.odds)[0] && Object.values(slate.odds)[0].provider || 'sportsbook'} pre-game lines (spread, over/under, moneyline); they aren't updated during games.`));
+  if (day === 'tbd') box.appendChild(el('p', 'note', 'The NFL hasn\'t set the day and time for these games yet.'));
+  const games = events.filter(e => slateDayOf(e) === day);
+  const grid = el('div', `sl-grid c${Math.min(4, games.length)}`);
+  games.forEach(ev => grid.appendChild(slateCard(ev)));
+  box.appendChild(grid);
+  box.appendChild(el('p', 'foot', `Click a game for live plays and the box score. Scores and play-by-play from ESPN. Lines are ${Object.values(slate.odds)[0] && Object.values(slate.odds)[0].provider || 'sportsbook'} pre-game lines; open a game for its moneyline.${NBA ? '' : ' The dot beside a team means it has the ball, red when it\'s in the red zone.'}`));
 }
 
 // ---------------------------------------------------------------- weekly slate: game view (live plays + box score)
@@ -6958,6 +6999,8 @@ function gvHeader(s) {
     }
   });
   head.appendChild(sb);
+  const odds = slate.odds[gv.id];
+  if (odds) head.appendChild(el('div', 'desc', `${status.state === 'pre' ? 'Lines' : 'Pre-game lines'}: spread ${fmtLine(odds.details)} · O/U ${fmtLine(odds.ou)} · ML ${sides.map(t => `${t.abbr} ${fmtLine(t.side === 'home' ? odds.mlHome : odds.mlAway)}`).join(' / ')}`));
   const wp = (s.winprobability || []).slice(-1)[0];
   if (!NBA && wp && status.state === 'in') {
     const home = sides.find(t => t.side === 'home') || {}, away = sides.find(t => t.side === 'away') || {};
