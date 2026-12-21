@@ -20,20 +20,6 @@ LOG_FIELDS = [
 ]
 
 
-# Weekly stats no league scores on: ranks, other sites' points, snap counts, averages, longs, splits, tackles by position players.
-UNSCORED = re.compile(r"rank|^pts_(half_ppr|std|idp)$|_snp$|^fan_|_yp[acrt]$|_lng$|_pct$|_rtg$|^cmp_pct$|^(h1|q1|idp)_|^gms_|^gs$|^gp$|_air_yd$|_ya[rc]$|_rz_|_btkl$|^penalty")
-
-
-def week_row(st: dict) -> list:
-    """One player's week for the page's league scoring, flat to keep the file small: [stat, value, stat, value, ...]."""
-    return [x for k, v in st.items() if v and not UNSCORED.search(k) for x in (k, _num2(v))]
-
-
-def _num2(v):
-    f = round(float(v), 2)
-    return int(f) if f == int(f) else f
-
-
 def player_key(name: str, pos: str) -> str:
     """Join key between rankings rows and player data (also built in the page's JS)."""
     return f"{norm_name(name)}|{pos}"
@@ -78,8 +64,7 @@ def bio(info: dict) -> dict:
 def build(season: int, week: int) -> dict:
     """Game logs for weeks 1..week-1 and projections for week..18.
 
-    A single failed week is skipped (and reported) rather than failing the lot. "weeks" holds every player's scoring stats
-    for each finished week ({week: {player id: week_row}}, only players who played); it goes in its own file, not the page.
+    A single failed week is skipped (and reported) rather than failing the lot.
     """
     meta = sleeper_players()
     players: dict[str, dict] = {}
@@ -106,7 +91,6 @@ def build(season: int, week: int) -> dict:
         return players[pid]
 
     teams_by_week: dict[int, set] = {}
-    weeks: dict[str, dict] = {}
     for w in range(1, week):
         try:
             rows = sleeper_stats(season, w)
@@ -114,7 +98,6 @@ def build(season: int, week: int) -> dict:
             failed.append(f"stats week {w} ({type(exc).__name__})")
             continue
         teams = teams_by_week.setdefault(w, set())
-        played = weeks[str(w)] = {}
         for e in rows:
             st = e.get("stats") or {}
             if st.get("gp") and e.get("team"):
@@ -125,7 +108,6 @@ def build(season: int, week: int) -> dict:
             if p is None:
                 continue
             p["log"].append(game_row(w, e.get("opponent"), st))
-            played[str(e.get("player_id"))] = week_row(st)
 
     games: dict[str, dict] = {}  # {team: {week: [opponent, date]}} for upcoming games
     for w in range(week, LAST_WEEK + 1):
@@ -174,7 +156,6 @@ def build(season: int, week: int) -> dict:
         "byes": byes,
         "games": games,
         "failed": failed,
-        "weeks": weeks,
     }
 
 

@@ -138,9 +138,24 @@ def players(week: int, seed: int = 11) -> dict:
         "espn_ids": {},
         "byes": byes,
         "failed": [],
-        "weeks": {str(w): {sid: ["pts_ppr", g[2]] + [x for f, v in zip(LOG_FIELDS, g[4:]) if v for x in (f, v)]
-                           for sid, p in out.items() for g in p["log"] if g[0] == w} for w in range(1, week)},
     }
+
+
+def week_ranks(player_data: dict, week: int, seed: int = 17) -> dict:
+    """Made-up rankings going into each week, drifting towards how good each player is (weekly.football's shape)."""
+    rng = random.Random(seed)
+    P, byes = player_data["players"], player_data["byes"]
+    form = {sid: rng.uniform(0.5, 1.5) for sid in P}
+    out: dict = {}
+    for w in range(1, week + 1):
+        by: dict = {}
+        for sid, p in P.items():
+            form[sid] += (1 - form[sid]) * 0.15 + rng.uniform(-0.1, 0.1)
+            if byes.get(p["t"]) != w:
+                pts = [g[2] for g in p["log"]] or [0]
+                by.setdefault(p["p"], []).append((-form[sid] * sum(pts) / len(pts), sid))
+        out[str(w)] = {pos: [sid for _, sid in sorted(rows)] for pos, rows in by.items()}
+    return out
 
 
 def league(player_data: dict, week: int, season: int, seed: int = 5) -> dict:

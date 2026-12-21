@@ -44,8 +44,8 @@ def write_web_app(out_path: Path, basketball: bool) -> str:
 
 
 def render(data: dict, out_path: Path, history: dict | None = None, weeks: dict | None = None) -> Path:
-    """Write the page, plus <name>.history.js with past seasons' game logs and <name>.weeks.js with every
-    player's stats for each week this season (football).
+    """Write the page, plus <name>.history.js with past seasons' game logs and <name>.weeks.js with where
+    every player was ranked going into each week this season (see weekly.py).
 
     Both are big, so the page only loads them when a player popup first opens. Returns the history file's path.
     """
@@ -67,7 +67,7 @@ def render(data: dict, out_path: Path, history: dict | None = None, weeks: dict 
         history_path.write_text(f"window.PLAYER_HISTORY = {js};\n", encoding="utf-8")
     if weeks is not None:
         js = json.dumps(weeks, ensure_ascii=False, separators=(",", ":"))
-        weeks_path.write_text(f"window.WEEK_STATS = {js};\n", encoding="utf-8")
+        weeks_path.write_text(f"window.WEEK_RANKS = {js};\n", encoding="utf-8")
     return history_path
 
 

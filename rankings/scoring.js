@@ -1,4 +1,4 @@
-// League scoring, weekly position ranks, play-by-play points and bench strength.
+// League scoring, play-by-play points and bench strength.
 //
 // Pure functions with no page access: site.render puts this file into the page (as `Scoring`), and
 // tests/scoring.test.js runs it in node. Everything is counted in Sleeper's stat names ("rush_yd", "fgm_40_49"),
@@ -13,27 +13,6 @@ const Scoring = (() => {
     const sorted = pairs.map(([id, v]) => [id, round2(v)]).sort((a, b) => b[1] - a[1]);
     const out = {};
     sorted.forEach(([id, v], i) => { out[id] = i && sorted[i - 1][1] === v ? out[sorted[i - 1][0]] : i + 1; });
-    return out;
-  }
-
-  /**
-   * Every player's rank at his position in each week.
-   * weeks: {week: [{sid, pos, pts}]}, only players who played. Returns {week: {sid: {rank, pts, of, tied}}}; a player
-   * who didn't play a week isn't in it, so he never gets a rank for it.
-   */
-  function weeklyRanks(weeks) {
-    const out = {};
-    Object.entries(weeks).forEach(([w, rows]) => {
-      const byPos = {};
-      rows.forEach(r => (byPos[r.pos] = byPos[r.pos] || []).push(r));
-      out[w] = {};
-      Object.values(byPos).forEach(list => {
-        const ranks = competitionRanks(list.map(r => [r.sid, r.pts]));
-        const count = {};
-        Object.values(ranks).forEach(r => { count[r] = (count[r] || 0) + 1; });
-        list.forEach(r => { out[w][r.sid] = {rank: ranks[r.sid], pts: round2(r.pts), of: list.length, tied: count[ranks[r.sid]] > 1}; });
-      });
-    });
     return out;
   }
 
@@ -398,7 +377,7 @@ const Scoring = (() => {
     return out;
   }
 
-  return {round2, competitionRanks, weeklyRanks, sleeperScorer, espnScorer, PPR, withTotals, withNbaTotals, playStats, nbaPlayStats, gameFeed,
+  return {round2, competitionRanks, sleeperScorer, espnScorer, PPR, withTotals, withNbaTotals, playStats, nbaPlayStats, gameFeed,
     starterSides, matchupFeed, benchStrength, benchRanks, idIn};
 })();
 if (typeof module !== 'undefined') module.exports = Scoring;

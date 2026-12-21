@@ -533,7 +533,7 @@ tr.cur-week.live td{background:color-mix(in srgb,var(--live) 8%,var(--card))}
 .pr-card h3{margin:0}
 .pr-card .mk-chart{min-height:200px;margin-top:8px}
 .pr-card .mk-chart svg:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
-.pr-best{fill:var(--text);font-size:12px;font-weight:600}
+.pr-best{fill:var(--text);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
 .pr-tip{width:auto;white-space:nowrap}
 .mx-foot{font-weight:600;background:var(--card-2)}
 .mx-foot .mx-cell{min-height:0;justify-content:space-between}
@@ -1868,120 +1868,58 @@ function renderPlayerBodyNba(sid, p) {
 
 // ---------------------------------------------------------------- player popup: position rank, week by week
 //
-// Ranks are against every player at the position, rostered or not, in the league's scoring. Football reads
-// <page>.weeks.js (every player's stats for each finished week, loaded once with the first popup) and adds this week
-// from Sleeper's live stats; basketball adds up the game logs already in the page.
+// Where he was ranked going into each week (not how he finished it), from <page>.weeks.js: {week: {position: [player ids
+// in rank order, null for one the page doesn't know]}}, loaded once with the first popup.
 
-let weekFile = null;   // promise of {week: {player id: [stat, value, ...]}}, or null if there's no file
-function loadWeekFile() {
+let weekFile = null;
+function loadWeekRanks() {
   return weekFile || (weekFile = new Promise(done => {
-    if (window.WEEK_STATS || !D.weeks_file) return done(window.WEEK_STATS || null);
+    if (window.WEEK_RANKS || !D.weeks_file) return done(window.WEEK_RANKS || null);
     const s = document.createElement('script');
     s.src = D.weeks_file;
-    s.onload = () => done(window.WEEK_STATS || null);
+    s.onload = () => done(window.WEEK_RANKS || null);
     s.onerror = () => { weekFile = null; s.remove(); done(null); };   // the next popup tries again
     document.head.appendChild(s);
   }));
 }
 
-/** The scoring of the league picked in My league: {key, name, score(line, pos)}; the site's standard scoring without one. */
-async function popupScoring() {
-  const standard = {key: 'standard', name: null, score: null};
-  if (sleeperLeagues === null) await refreshSleeperLeagues();
-  const list = leagueList();
-  const active = list.find(l => l.key === store.get().active) || list[0];
-  if (!active) return standard;
-  const nba = (name, scoring) => ({key: active.key, name, score: line => nbaPoints(line, scoring || D.scoring)});
-  try {
-    const mine = (sleeperLeagues || []).find(l => 'sleeper:' + l.league_id === active.key);
-    if (mine && mine.scoring) return NBA ? nba(mine.name, mine.scoring) : {key: active.key, name: mine.name, score: Scoring.sleeperScorer(mine.scoring)};
-    const L = await getLeague(active);
-    return NBA ? nba(L.name, L.scoring) : {key: active.key, name: L.name, score: L.score};
-  } catch (e) { return Object.assign(standard, {failed: true}); }
-}
-
-const rankCache = {};   // scoring key -> {past: weekly ranks, weeks: weeks with data}
-/** {ranks: {week: {sid: {rank, pts, of, tied}}}, weeks: Set of weeks there's data for}, or null when the stats can't be had. */
-async function positionRanksByWeek(sc) {
-  if (!rankCache[sc.key]) {
-    const rows = {};
-    if (NBA) {
-      const weekOf = {};
-      Object.entries(CAL.weeks).forEach(([w, [a, b]]) => datesBetween(a, b).forEach(d => { weekOf[d] = w; }));
-      Object.entries(P).forEach(([sid, p]) => {
-        const by = {};
-        p.log.forEach(g => { const w = weekOf[gameDate(g[0], D.season)]; if (w && +w < D.week) by[w] = (by[w] || 0) + (sc.score || (l => nbaPoints(l, D.scoring)))(g.slice(2)); });
-        Object.entries(by).forEach(([w, pts]) => (rows[w] = rows[w] || []).push({sid, pos: p.p, pts}));
-      });
-    } else {
-      const file = await loadWeekFile();
-      if (!file && D.week > 1) return null;
-      Object.entries(file || {}).forEach(([w, players]) => {
-        rows[w] = Object.entries(players).filter(([sid]) => P[sid]).map(([sid, flat]) => {
-          const line = {};
-          for (let i = 0; i < flat.length; i += 2) line[flat[i]] = flat[i + 1];
-          return {sid, pos: P[sid].p, pts: sc.score ? sc.score(line, P[sid].p) : line.pts_ppr || 0};
-        });
-      });
-    }
-    rankCache[sc.key] = {past: Scoring.weeklyRanks(rows), weeks: new Set(Object.keys(rows).filter(w => rows[w].length).map(Number))};
-  }
-  const {past, weeks} = rankCache[sc.key];
-  // This week, from everyone who has played so far.
-  let now = [];
-  if (NBA) {
-    const wk = CAL.weeks[String(D.week)];
-    Object.entries(P).forEach(([sid, p]) => {
-      const f = sc.score || (l => nbaPoints(l, D.scoring));
-      const logged = new Map(p.log.filter(g => wk && gameDate(g[0], D.season) >= wk[0] && gameDate(g[0], D.season) <= wk[1]).map(g => [g[0], g.slice(2)]));
-      (((weekStats.rows[sid] || {}).list) || []).forEach(x => { if (!logged.has(x.date)) logged.set(x.date, x.line); });
-      if (logged.size) now.push({sid, pos: p.p, pts: [...logged.values()].reduce((s, l) => s + f(l), 0)});
-    });
-  } else {
-    now = Object.values(weekStats.rows).filter(r => r.raw && r.raw.gp).map(r => ({sid: r.sid, pos: r.pos, pts: sc.score ? sc.score(r.raw, r.pos) : r.pts}));
-  }
-  return {ranks: Object.assign({}, past, now.length ? Scoring.weeklyRanks({[D.week]: now}) : {}), weeks};
-}
-
-let rankSeen = null;   // the last answer, so redrawing the popup (live scores, past seasons loading) doesn't flash "Loading"
 function renderRankCard(sid, p) {
   const card = el('div', 'card pr-card');
-  card.appendChild(el('h3', '', 'Position rank by week'));
-  const note = el('div', 'desc', `Weekly finish among every ${posLabel(p.p)}. Higher is better.`);
+  card.append(el('h3', '', 'Position rank by week'), el('div', 'desc', NBA
+    ? `Where this site's weekly rankings had ${p.n} among every ${posLabel(p.p)} as each week began. Higher is better.`
+    : `Where ${D.demo ? 'the demo rankings' : 'FantasyPros\' expert rankings'} had ${p.n} among every ${posLabel(p.p)} going into each week (full PPR). Higher is better.`));
   const chart = el('div', 'mk-chart');
-  card.append(note, chart);
-  const draw = ({sc, data}) => {
-    if (!data) { chart.replaceChildren(el('p', 'empty', 'Weekly ranks couldn\'t be loaded. Close this player and open it again to retry.')); return; }
-    note.textContent = `Weekly finish among every ${posLabel(p.p)}, in ${sc.name ? `${sc.name}'s scoring` : NBA ? 'ESPN standard scoring' : 'full PPR'}${sc.failed ? ' (your league\'s settings couldn\'t be loaded)' : ''}. Higher is better.`;
-    drawRankChart(chart, sid, p, data);
+  card.appendChild(chart);
+  const draw = ranks => {
+    if (ranks) drawRankChart(chart, sid, p, ranks);
+    else chart.replaceChildren(el('p', 'empty', 'Weekly rankings couldn\'t be loaded. Close this player and open it again to retry.'));
   };
-  if (rankSeen) requestAnimationFrame(() => draw(rankSeen));
-  else chart.appendChild(el('p', 'empty', 'Loading weekly ranks…'));
-  popupScoring().then(async sc => ({sc, data: await positionRanksByWeek(sc)})).catch(() => ({sc: {}, data: null})).then(x => {
-    rankSeen = x.data ? x : null;
-    if (card.isConnected) requestAnimationFrame(() => draw(x));
-  });
+  if (window.WEEK_RANKS) requestAnimationFrame(() => draw(window.WEEK_RANKS));   // once the card is on the page and has a width
+  else {
+    chart.appendChild(el('p', 'empty', 'Loading weekly rankings…'));
+    loadWeekRanks().then(ranks => { if (card.isConnected) draw(ranks); });
+  }
   return card;
 }
 
-/** One dot a week, rank 1 at the top. A bye or a missed week breaks the line. */
-function drawRankChart(box, sid, p, {ranks, weeks}) {
-  const label = posLabel(p.p);
-  const team = p.t;
+/** Each week up to this one: {w, rank, of}, or {w, gap: why there's no rank}. */
+function rankWeeks(sid, p, ranks) {
   const list = [];
   for (let w = NBA ? Math.min(D.week, ...Object.keys(CAL.weeks).map(Number)) : 1; w <= D.week; w++) {
-    const r = (ranks[w] || {})[sid];
-    if (r) { list.push(Object.assign({w, now: w === D.week}, r)); continue; }
-    if (w === D.week) {   // only shown when there's something to say
-      if (!NBA && BYES[team] === w) list.push({w, gap: 'Bye'});
-      else if (!NBA && (teamLive(team) || {}).state === 'post') list.push({w, gap: 'Did not play'});
-      continue;
-    }
-    list.push({w, gap: !weeks.has(w) ? 'No stats available' : !NBA && BYES[team] === w ? 'Bye' : 'Did not play'});
+    const order = (ranks[w] || {})[p.p] || [], i = order.indexOf(sid);
+    list.push(i >= 0 ? {w, rank: i + 1, of: order.length}
+      : {w, gap: !order.length ? 'No rankings saved' : !NBA && BYES[p.t] === w ? 'Bye' : 'Not ranked'});
   }
+  return list;
+}
+
+/** One dot a week, rank 1 at the top. A bye or a week he wasn't ranked breaks the line. */
+function drawRankChart(box, sid, p, ranks) {
+  const label = posLabel(p.p);
+  const list = rankWeeks(sid, p, ranks);
   const pts = list.filter(x => x.rank);
   if (!pts.length) {
-    box.replaceChildren(el('p', 'empty', weeks.size || Object.keys(ranks).length ? 'No games played this season, so there are no ranks to show.' : 'Weekly ranks show up once the season\'s first games are played.'));
+    box.replaceChildren(el('p', 'empty', Object.keys(ranks).length ? 'Not in the weekly rankings this season.' : 'Weekly rankings show up once the season\'s first ones are out.'));
     return;
   }
   const W = Math.max(240, box.clientWidth), H = 200;
@@ -2011,10 +1949,12 @@ function drawRankChart(box, sid, p, {ranks, weeks}) {
   list.forEach((v, i) => { if (v.rank) d += `${i && list[i - 1].rank ? 'L' : 'M'}${x(i).toFixed(1)},${y(v.rank).toFixed(1)}`; });
   svg.appendChild(S('path', {d, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
   list.forEach((v, i) => {
-    if (v.rank) svg.appendChild(S('circle', {cx: x(i), cy: y(v.rank), r: 4, fill: v.now ? 'var(--card)' : 'var(--accent)', stroke: v.now ? 'var(--accent)' : 'var(--card)', 'stroke-width': 2}));
+    if (v.rank) svg.appendChild(S('circle', {cx: x(i), cy: y(v.rank), r: 4, fill: 'var(--accent)', stroke: 'var(--card)', 'stroke-width': 2}));
   });
-  const top = pts.reduce((a, b) => (b.rank < a.rank ? b : a)), ti = list.indexOf(top);
-  svg.appendChild(S('text', {x: Math.min(W - m.r - 16, Math.max(m.l + 16, x(ti))), y: y(top.rank) - 9, class: 'pr-best', 'text-anchor': 'middle'}, label + top.rank));
+  // Where he started and where he is now; the rest are on hover.
+  [...new Set([pts[0], pts[pts.length - 1]])].forEach(v => {
+    svg.appendChild(S('text', {x: Math.min(W - m.r - 16, Math.max(m.l + 16, x(list.indexOf(v)))), y: y(v.rank) - 9, class: 'pr-best', 'text-anchor': 'middle'}, label + v.rank));
+  });
   const cross = S('line', {y1: m.t, y2: H - m.b, class: 'mk-cross', visibility: 'hidden'});
   const dot = S('circle', {r: 5.5, fill: 'var(--accent)', stroke: 'var(--card)', 'stroke-width': 2, visibility: 'hidden'});
   svg.append(cross, dot);
@@ -2029,8 +1969,8 @@ function drawRankChart(box, sid, p, {ranks, weeks}) {
     cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
     dot.setAttribute('visibility', v.rank ? 'visible' : 'hidden');
     if (v.rank) { dot.setAttribute('cx', cx); dot.setAttribute('cy', y(v.rank)); }
-    tip.replaceChildren(el('div', 'desc', `Week ${v.w}${v.now ? ' · so far' : ''}`), el('b', '', v.rank ? label + v.rank : v.gap));
-    if (v.rank) tip.appendChild(el('div', 'desc', `${v.tied ? 'Tied · ' : ''}${fmt(v.pts)} pts · ${v.of} played`));
+    tip.replaceChildren(el('div', 'desc', `${v.w === D.week ? 'This week' : 'Going into Week ' + v.w}`), el('b', '', v.rank ? label + v.rank : v.gap));
+    if (v.rank) tip.appendChild(el('div', 'desc', `of ${v.of} ranked`));
     tip.hidden = false;
     const tw = tip.offsetWidth;
     tip.style.left = (cx + 12 + tw > W ? Math.max(0, cx - 12 - tw) : cx + 12) + 'px';
@@ -7733,7 +7673,6 @@ async function refreshWeekStats(force) {
         ['pts', 'reb', 'ast', 'stl', 'blk', 'tpm'].forEach(k => { r.tot[k] = (r.tot[k] || 0) + (line[FI[k]] || 0); });
       } else {
         r.pts += st.pts_ppr || 0;
-        r.raw = st;   // every stat, for scoring with a league's settings
         r.text = footballStatText(st, r.pos);
         // Same shape as a game-log row: [week, opponent, PPR, snap %, ...box score]
         const snap = st.off_snp && st.tm_off_snp ? Math.round(100 * st.off_snp / st.tm_off_snp) : null;

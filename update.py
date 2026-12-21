@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 # Apple's bundled Python links LibreSSL; urllib3 warns about it on every run but works.
 warnings.filterwarnings("ignore", message="urllib3 v2 only supports OpenSSL")
 
-from rankings import demo, depth, history, leagues, market, news, picks, players, site, slate
+from rankings import demo, depth, history, leagues, market, news, picks, players, site, slate, weekly
 from rankings.aggregate import aggregate, upcoming_week
 from rankings.sources import espn_injuries, espn_ownership, sleeper_players, source_registry
 
@@ -237,7 +237,13 @@ def run_football(args, today: date) -> int:
         "dynasty": "Dynasty trade value (FantasyCalc)" if not args.demo else "Dynasty value (made-up demo history)",
     })
 
-    week_stats = player_data.pop("weeks", None)   # its own file: the page loads it when a player opens
+    # Where everyone was ranked going into each week. Its own file: the page loads it when a player opens.
+    if args.demo:
+        week_ranks = demo.week_ranks(player_data, week)
+    else:
+        week_ranks = weekly.football(season, week, fetched["week"]["rows"], player_data)
+        print(f"  ok   weekly   ranks         {len(week_ranks)} of {week} weeks")
+
     data = {
         "sport": "football",
         "market_file": market_file,
@@ -256,7 +262,7 @@ def run_football(args, today: date) -> int:
     }
     data_file.parent.mkdir(parents=True, exist_ok=True)
     data_file.write_text(json.dumps(data, indent=1))
-    history_file = site.render(data, site_file, player_history, week_stats)
+    history_file = site.render(data, site_file, player_history, week_ranks)
     print(f"Wrote {site_file.relative_to(ROOT)} and {history_file.relative_to(ROOT)}")
 
     empty = [k for k, t in types.items() if not t.get("rankings")]

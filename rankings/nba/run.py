@@ -5,7 +5,7 @@ import json
 import sys
 from datetime import date, datetime
 
-from .. import leagues, market, picks, site, slate
+from .. import leagues, market, picks, site, slate, weekly
 from . import build as nb
 from . import demo
 
@@ -107,6 +107,9 @@ def run(args, today: date) -> int:
     data_file.write_text(json.dumps(data, separators=(",", ":")))
     files = site.render_seasons(site_file, seasons)
     data["history_files"] = files
-    site.render(data, site_file)
+    week_ranks = weekly.basketball(pd, season, fetch=lambda *_: [], keep=False) if args.demo else weekly.basketball(pd, season)
+    if not args.demo:
+        print(f"  ok   weekly   ranks         {len(week_ranks)} of {week} weeks")
+    site.render(data, site_file, None, week_ranks)
     print(f"Wrote {site_file.relative_to(ROOT)} and {len(files)} past-season files")
     return 1 if any(not t.get("rankings") for t in types.values()) else 0

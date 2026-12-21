@@ -59,11 +59,6 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(g[:4], [1, "BAL", 21.4, 91])
         self.assertEqual((g[F["rec_tgt"]], g[F["rec"]], g[F["rec_yd"]]), (11, 8, 94))
 
-    def test_weekly_stats_cover_only_who_played(self):
-        self.assertEqual(sorted(self.data["weeks"]), ["1", "2"])
-        self.assertIn("1", self.data["weeks"]["1"])
-        self.assertNotIn("1", self.data["weeks"]["2"])  # inactive
-
     def test_positions_and_names(self):
         P = self.data["players"]
         self.assertNotIn("9", P)  # IDP players are skipped

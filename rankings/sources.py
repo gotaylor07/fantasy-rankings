@@ -116,11 +116,14 @@ def _fp_url(kind: str, pos: str) -> str:
     raise ValueError(kind)
 
 
-def fantasypros(kind: str) -> list[dict]:
+def fantasypros(kind: str, season: int | None = None, week: int | None = None) -> list[dict]:
+    """The current rankings, or with a season and week the weekly rankings as they stood for that week."""
     rows: list[dict] = []
     for pos in POSITIONS if kind == "dynasty" else LINEUP_POSITIONS:
-        html = _get(_fp_url(kind, pos)).text
+        html = _get(_fp_url(kind, pos), params={"week": week} if week else None).text
         data = _json_after(html, "var ecrData", "{")
+        if week and (str(data.get("year")), str(data.get("week"))) != (str(season), str(week)):
+            raise ValueError(f"asked for {season} week {week}, got {data.get('year')} week {data.get('week')}")
         players = data.get("players", []) if isinstance(data, dict) else []
         players = [p for p in players if p.get("player_name")]
         players.sort(key=lambda p: float(p.get("rank_ecr") or 9999))

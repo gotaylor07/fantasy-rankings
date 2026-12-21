@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rankings import leagues, players, site
+from rankings import leagues, site
 
 NODE = shutil.which("node")
 
@@ -29,17 +29,13 @@ class ScoringJsTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
 
 
-class WeekStatsTests(unittest.TestCase):
-    def test_week_row_keeps_what_leagues_score(self):
-        row = players.week_row({"gp": 1, "rush_yd": 88.0, "rec": 0, "pts_ppr": 14.799999, "pos_rank_ppr": 4, "off_snp": 40, "rush_ypa": 5.2})
-        self.assertEqual(dict(zip(row[::2], row[1::2])), {"rush_yd": 88, "pts_ppr": 14.8})
-
+class WeekRanksFileTests(unittest.TestCase):
     def test_weeks_go_in_their_own_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "index.html"
-            site.render({"sport": "football"}, page, None, {"1": {"9": ["rush_yd", 88]}})
+            site.render({"sport": "football"}, page, None, {"1": {"RB": ["9", None]}})
             js = (Path(tmp) / "index.weeks.js").read_text()
-            self.assertEqual(json.loads(js[len("window.WEEK_STATS = "):-2]), {"1": {"9": ["rush_yd", 88]}})
+            self.assertEqual(json.loads(js[len("window.WEEK_RANKS = "):-2]), {"1": {"RB": ["9", None]}})
             self.assertIn('"weeks_file":"index.weeks.js"', page.read_text(encoding="utf-8"))
             self.assertNotIn("/*__SCORING__*/", page.read_text(encoding="utf-8"))
 

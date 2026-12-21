@@ -3,34 +3,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const S = require('../rankings/scoring.js');
 
-// ---------------------------------------------------------------- weekly position rank
+// ---------------------------------------------------------------- ranks and league scoring
 
 test('ties share a rank and the next one skips', () => {
   assert.deepEqual(S.competitionRanks([['a', 10], ['b', 20], ['c', 20], ['d', 5]]), {b: 1, c: 1, a: 3, d: 4});
   assert.deepEqual(S.competitionRanks([['a', 0.1 + 0.2], ['b', 0.3]]), {a: 1, b: 1}, 'float noise is not a difference');
   assert.deepEqual(S.competitionRanks([]), {});
-});
-
-test('weekly ranks: by position, with ties, and no rank for a missed week', () => {
-  const r = S.weeklyRanks({
-    1: [{sid: 'x', pos: 'RB', pts: 12}, {sid: 'y', pos: 'RB', pts: 20}, {sid: 'z', pos: 'RB', pts: 12}, {sid: 'w', pos: 'RB', pts: -1}, {sid: 'q', pos: 'QB', pts: 5}],
-    2: [{sid: 'y', pos: 'RB', pts: 3}],
-    3: [{sid: 'x', pos: 'RB', pts: 0}, {sid: 'y', pos: 'RB', pts: 9}],
-  });
-  assert.deepEqual(r[1].y, {rank: 1, pts: 20, of: 4, tied: false});
-  assert.deepEqual(r[1].x, {rank: 2, pts: 12, of: 4, tied: true});
-  assert.equal(r[1].z.rank, 2);
-  assert.equal(r[1].w.rank, 4);
-  assert.equal(r[1].q.rank, 1, 'a QB is only compared with QBs');
-  assert.equal('x' in r[2], false, 'missed week: no entry, rather than a last place');
-  assert.equal(r[3].x.rank, 2, 'played and scored nothing: still ranked');
-});
-
-test('the league scoring decides the rank', () => {
-  const lines = {catcher: {rec: 8, rec_yd: 60}, runner: {rush_yd: 110}};
-  const rank = settings => { const f = S.sleeperScorer(settings); return S.weeklyRanks({1: Object.entries(lines).map(([sid, l]) => ({sid, pos: 'RB', pts: f(l)}))})[1]; };
-  assert.equal(rank({rec: 1, rec_yd: 0.1, rush_yd: 0.1}).catcher.rank, 1);
-  assert.equal(rank({rec: 0, rec_yd: 0.1, rush_yd: 0.1}).catcher.rank, 2);
 });
 
 test('ESPN scoring: slot overrides, and points allowed only for a D/ST', () => {
