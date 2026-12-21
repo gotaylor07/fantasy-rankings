@@ -7,6 +7,7 @@ from pathlib import Path
 from .aggregate import ALIASES, SUFFIXES
 
 TEMPLATE_FILE = Path(__file__).resolve().parent / "template.html"
+SCORING_FILE = Path(__file__).resolve().parent / "scoring.js"   # league scoring and ranks, put into every page
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Copied next to every page: the service worker and home-screen icons (see static/make_icons.py).
 STATIC_FILES = ("sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png")
@@ -42,24 +43,31 @@ def write_web_app(out_path: Path, basketball: bool) -> str:
     return manifest_path.name
 
 
-def render(data: dict, out_path: Path, history: dict | None = None) -> Path:
-    """Write the page, plus <name>.history.js with past seasons' game logs.
+def render(data: dict, out_path: Path, history: dict | None = None, weeks: dict | None = None) -> Path:
+    """Write the page, plus <name>.history.js with past seasons' game logs and <name>.weeks.js with every
+    player's stats for each week this season (football).
 
-    The history file is several MB, so the page only loads it when a player popup
-    first opens. Returns the history file's path.
+    Both are big, so the page only loads them when a player popup first opens. Returns the history file's path.
     """
     history_path = out_path.with_name(out_path.stem + ".history.js")
     # The page re-implements norm_name to match ESPN roster names, so it needs the same tables.
     page_data = dict(data, names={"aliases": ALIASES, "suffixes": sorted(SUFFIXES)}, history_file=history_path.name)
+    if weeks is not None:
+        weeks_path = out_path.with_name(out_path.stem + ".weeks.js")
+        page_data["weeks_file"] = weeks_path.name
     payload = json.dumps(page_data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     template = TEMPLATE_FILE.read_text(encoding="utf-8")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     manifest = write_web_app(out_path, data.get("sport") == "basketball")
+    template = template.replace("/*__SCORING__*/", SCORING_FILE.read_text(encoding="utf-8"))
     page = template.replace("__MANIFEST__", manifest).replace("__APP_TITLE__", APP_NAMES[data.get("sport") == "basketball"][1])
     out_path.write_text(page.replace("__DATA__", payload), encoding="utf-8")
     if history is not None:
         js = json.dumps(history, ensure_ascii=False, separators=(",", ":"))
         history_path.write_text(f"window.PLAYER_HISTORY = {js};\n", encoding="utf-8")
+    if weeks is not None:
+        js = json.dumps(weeks, ensure_ascii=False, separators=(",", ":"))
+        weeks_path.write_text(f"window.WEEK_STATS = {js};\n", encoding="utf-8")
     return history_path
 
 

@@ -87,7 +87,7 @@ def trim_espn(raw: dict) -> dict:
             "name": settings.get("name"),
             "rosterSettings": {"lineupSlotCounts": (settings.get("rosterSettings") or {}).get("lineupSlotCounts")},
             "scoringSettings": {"scoringItems": [
-                {"statId": i.get("statId"), "points": i.get("points")}
+                {"statId": i.get("statId"), "points": i.get("points"), "pointsOverrides": i.get("pointsOverrides") or {}}
                 for i in (settings.get("scoringSettings") or {}).get("scoringItems") or []
             ]},
             "scheduleSettings": {

@@ -138,6 +138,8 @@ def players(week: int, seed: int = 11) -> dict:
         "espn_ids": {},
         "byes": byes,
         "failed": [],
+        "weeks": {str(w): {sid: ["pts_ppr", g[2]] + [x for f, v in zip(LOG_FIELDS, g[4:]) if v for x in (f, v)]
+                           for sid, p in out.items() for g in p["log"] if g[0] == w} for w in range(1, week)},
     }
 
 

@@ -237,6 +237,7 @@ def run_football(args, today: date) -> int:
         "dynasty": "Dynasty trade value (FantasyCalc)" if not args.demo else "Dynasty value (made-up demo history)",
     })
 
+    week_stats = player_data.pop("weeks", None)   # its own file: the page loads it when a player opens
     data = {
         "sport": "football",
         "market_file": market_file,
@@ -255,7 +256,7 @@ def run_football(args, today: date) -> int:
     }
     data_file.parent.mkdir(parents=True, exist_ok=True)
     data_file.write_text(json.dumps(data, indent=1))
-    history_file = site.render(data, site_file, player_history)
+    history_file = site.render(data, site_file, player_history, week_stats)
     print(f"Wrote {site_file.relative_to(ROOT)} and {history_file.relative_to(ROOT)}")
 
     empty = [k for k, t in types.items() if not t.get("rankings")]

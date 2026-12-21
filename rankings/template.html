@@ -509,6 +509,32 @@ tr.cur-week.live td{background:color-mix(in srgb,var(--live) 8%,var(--card))}
 .mx-cell.r .mx-pts{text-align:left}
 .mx-pts b{display:block;font:600 18px/1.2 var(--head)}
 .mx-pts span{font-size:12px;color:var(--muted)}
+/* Live scoring: one line per play, newest first. */
+.lf{overflow-anchor:none}   /* the page keeps your place itself (holdFeed) */
+.lf-list{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:var(--shadow);margin:0}
+.lf-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid var(--line);border-left:3px solid transparent}
+.lf-row:first-child{border-top:0}
+.lf-row.mine{border-left-color:var(--accent)}
+.lf-row .face{width:32px;height:32px}
+.lf-main{flex:1;min-width:0;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.lf-name{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;font-size:15px;color:var(--text)}
+.lf-name small{font-size:12px;color:var(--muted)}
+.lf-name .badge{margin:0;white-space:normal}
+.lf-name .badge.mine{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.lf-what{font-size:14px;color:var(--text)}
+.lf-pts{flex:none;min-width:52px;text-align:right;font-variant-numeric:tabular-nums}
+.lf-pts b{display:block;font:600 18px/1.2 var(--head)}
+.lf-pts span{font-size:12px;color:var(--muted);white-space:nowrap}
+.lf-more{margin-top:12px}
+@media (prefers-reduced-motion:reduce){.lf-row.gv-in{animation:none}}
+.bk-who{white-space:normal;min-width:180px}
+@media (max-width:640px){.bk-who{white-space:nowrap}}
+.pr-card{margin:16px 0;padding:16px}
+.pr-card h3{margin:0}
+.pr-card .mk-chart{min-height:200px;margin-top:8px}
+.pr-card .mk-chart svg:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.pr-best{fill:var(--text);font-size:12px;font-weight:600}
+.pr-tip{width:auto;white-space:nowrap}
 .mx-foot{font-weight:600;background:var(--card-2)}
 .mx-foot .mx-cell{min-height:0;justify-content:space-between}
 .mu-out{text-align:center;padding:40px 20px}
@@ -817,6 +843,9 @@ td.cell-start .desc,td.cell-sit .desc{font-weight:400;font-size:11px}
 </dialog>
 
 <script id="data" type="application/json">__DATA__</script>
+<script>
+/*__SCORING__*/
+</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
 const PD = D.players || {};
@@ -1816,6 +1845,7 @@ function renderPlayerBodyNba(sid, p) {
   body.appendChild(bar);
   const scoringNote = 'Fantasy points use ESPN standard points scoring.';
   if (playerSeason === String(D.season)) {
+    body.appendChild(renderRankCard(sid, p));
     body.appendChild(nbaSeasonLog(p, p.log, D.season, true, sid));
     body.appendChild(el('p', 'foot', `${D.season_label} regular season so far, newest game first, from Sleeper box scores. ${scoringNote}`));
     return;
@@ -1836,6 +1866,190 @@ function renderPlayerBodyNba(sid, p) {
   body.appendChild(el('p', 'foot', `${seasonName(season)} regular season, newest game first, from Sleeper box scores. ${scoringNote}`));
 }
 
+// ---------------------------------------------------------------- player popup: position rank, week by week
+//
+// Ranks are against every player at the position, rostered or not, in the league's scoring. Football reads
+// <page>.weeks.js (every player's stats for each finished week, loaded once with the first popup) and adds this week
+// from Sleeper's live stats; basketball adds up the game logs already in the page.
+
+let weekFile = null;   // promise of {week: {player id: [stat, value, ...]}}, or null if there's no file
+function loadWeekFile() {
+  return weekFile || (weekFile = new Promise(done => {
+    if (window.WEEK_STATS || !D.weeks_file) return done(window.WEEK_STATS || null);
+    const s = document.createElement('script');
+    s.src = D.weeks_file;
+    s.onload = () => done(window.WEEK_STATS || null);
+    s.onerror = () => { weekFile = null; s.remove(); done(null); };   // the next popup tries again
+    document.head.appendChild(s);
+  }));
+}
+
+/** The scoring of the league picked in My league: {key, name, score(line, pos)}; the site's standard scoring without one. */
+async function popupScoring() {
+  const standard = {key: 'standard', name: null, score: null};
+  if (sleeperLeagues === null) await refreshSleeperLeagues();
+  const list = leagueList();
+  const active = list.find(l => l.key === store.get().active) || list[0];
+  if (!active) return standard;
+  const nba = (name, scoring) => ({key: active.key, name, score: line => nbaPoints(line, scoring || D.scoring)});
+  try {
+    const mine = (sleeperLeagues || []).find(l => 'sleeper:' + l.league_id === active.key);
+    if (mine && mine.scoring) return NBA ? nba(mine.name, mine.scoring) : {key: active.key, name: mine.name, score: Scoring.sleeperScorer(mine.scoring)};
+    const L = await getLeague(active);
+    return NBA ? nba(L.name, L.scoring) : {key: active.key, name: L.name, score: L.score};
+  } catch (e) { return Object.assign(standard, {failed: true}); }
+}
+
+const rankCache = {};   // scoring key -> {past: weekly ranks, weeks: weeks with data}
+/** {ranks: {week: {sid: {rank, pts, of, tied}}}, weeks: Set of weeks there's data for}, or null when the stats can't be had. */
+async function positionRanksByWeek(sc) {
+  if (!rankCache[sc.key]) {
+    const rows = {};
+    if (NBA) {
+      const weekOf = {};
+      Object.entries(CAL.weeks).forEach(([w, [a, b]]) => datesBetween(a, b).forEach(d => { weekOf[d] = w; }));
+      Object.entries(P).forEach(([sid, p]) => {
+        const by = {};
+        p.log.forEach(g => { const w = weekOf[gameDate(g[0], D.season)]; if (w && +w < D.week) by[w] = (by[w] || 0) + (sc.score || (l => nbaPoints(l, D.scoring)))(g.slice(2)); });
+        Object.entries(by).forEach(([w, pts]) => (rows[w] = rows[w] || []).push({sid, pos: p.p, pts}));
+      });
+    } else {
+      const file = await loadWeekFile();
+      if (!file && D.week > 1) return null;
+      Object.entries(file || {}).forEach(([w, players]) => {
+        rows[w] = Object.entries(players).filter(([sid]) => P[sid]).map(([sid, flat]) => {
+          const line = {};
+          for (let i = 0; i < flat.length; i += 2) line[flat[i]] = flat[i + 1];
+          return {sid, pos: P[sid].p, pts: sc.score ? sc.score(line, P[sid].p) : line.pts_ppr || 0};
+        });
+      });
+    }
+    rankCache[sc.key] = {past: Scoring.weeklyRanks(rows), weeks: new Set(Object.keys(rows).filter(w => rows[w].length).map(Number))};
+  }
+  const {past, weeks} = rankCache[sc.key];
+  // This week, from everyone who has played so far.
+  let now = [];
+  if (NBA) {
+    const wk = CAL.weeks[String(D.week)];
+    Object.entries(P).forEach(([sid, p]) => {
+      const f = sc.score || (l => nbaPoints(l, D.scoring));
+      const logged = new Map(p.log.filter(g => wk && gameDate(g[0], D.season) >= wk[0] && gameDate(g[0], D.season) <= wk[1]).map(g => [g[0], g.slice(2)]));
+      (((weekStats.rows[sid] || {}).list) || []).forEach(x => { if (!logged.has(x.date)) logged.set(x.date, x.line); });
+      if (logged.size) now.push({sid, pos: p.p, pts: [...logged.values()].reduce((s, l) => s + f(l), 0)});
+    });
+  } else {
+    now = Object.values(weekStats.rows).filter(r => r.raw && r.raw.gp).map(r => ({sid: r.sid, pos: r.pos, pts: sc.score ? sc.score(r.raw, r.pos) : r.pts}));
+  }
+  return {ranks: Object.assign({}, past, now.length ? Scoring.weeklyRanks({[D.week]: now}) : {}), weeks};
+}
+
+let rankSeen = null;   // the last answer, so redrawing the popup (live scores, past seasons loading) doesn't flash "Loading"
+function renderRankCard(sid, p) {
+  const card = el('div', 'card pr-card');
+  card.appendChild(el('h3', '', 'Position rank by week'));
+  const note = el('div', 'desc', `Weekly finish among every ${posLabel(p.p)}. Higher is better.`);
+  const chart = el('div', 'mk-chart');
+  card.append(note, chart);
+  const draw = ({sc, data}) => {
+    if (!data) { chart.replaceChildren(el('p', 'empty', 'Weekly ranks couldn\'t be loaded. Close this player and open it again to retry.')); return; }
+    note.textContent = `Weekly finish among every ${posLabel(p.p)}, in ${sc.name ? `${sc.name}'s scoring` : NBA ? 'ESPN standard scoring' : 'full PPR'}${sc.failed ? ' (your league\'s settings couldn\'t be loaded)' : ''}. Higher is better.`;
+    drawRankChart(chart, sid, p, data);
+  };
+  if (rankSeen) requestAnimationFrame(() => draw(rankSeen));
+  else chart.appendChild(el('p', 'empty', 'Loading weekly ranks…'));
+  popupScoring().then(async sc => ({sc, data: await positionRanksByWeek(sc)})).catch(() => ({sc: {}, data: null})).then(x => {
+    rankSeen = x.data ? x : null;
+    if (card.isConnected) requestAnimationFrame(() => draw(x));
+  });
+  return card;
+}
+
+/** One dot a week, rank 1 at the top. A bye or a missed week breaks the line. */
+function drawRankChart(box, sid, p, {ranks, weeks}) {
+  const label = posLabel(p.p);
+  const team = p.t;
+  const list = [];
+  for (let w = NBA ? Math.min(D.week, ...Object.keys(CAL.weeks).map(Number)) : 1; w <= D.week; w++) {
+    const r = (ranks[w] || {})[sid];
+    if (r) { list.push(Object.assign({w, now: w === D.week}, r)); continue; }
+    if (w === D.week) {   // only shown when there's something to say
+      if (!NBA && BYES[team] === w) list.push({w, gap: 'Bye'});
+      else if (!NBA && (teamLive(team) || {}).state === 'post') list.push({w, gap: 'Did not play'});
+      continue;
+    }
+    list.push({w, gap: !weeks.has(w) ? 'No stats available' : !NBA && BYES[team] === w ? 'Bye' : 'Did not play'});
+  }
+  const pts = list.filter(x => x.rank);
+  if (!pts.length) {
+    box.replaceChildren(el('p', 'empty', weeks.size || Object.keys(ranks).length ? 'No games played this season, so there are no ranks to show.' : 'Weekly ranks show up once the season\'s first games are played.'));
+    return;
+  }
+  const W = Math.max(240, box.clientWidth), H = 200;
+  const m = {l: 44, r: 14, t: 24, b: 38};
+  const worst = Math.max(12, ...pts.map(x => x.rank));
+  const step = Math.max(1, Math.ceil(worst / 48)) * 12;   // guides at a starting lineup's worth of players: 12, 24, 36
+  const ticks = [1]; for (let r = step; r <= worst; r += step) ticks.push(r);
+  const slot = (W - m.l - m.r) / list.length;
+  const x = i => m.l + slot * (i + 0.5);
+  const y = r => m.t + (H - m.t - m.b) * ((r - 1) / (worst - 1));
+  const ns = 'http://www.w3.org/2000/svg';
+  const S = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text != null) n.textContent = text; return n; };
+  const svg = S('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0,
+    'aria-label': `${p.n}, position rank by week: ${list.map(v => `Week ${v.w} ${v.rank ? label + v.rank : v.gap}`).join(', ')}`});
+  ticks.forEach(r => {
+    svg.appendChild(S('line', {x1: m.l, x2: W - m.r, y1: y(r), y2: y(r), class: 'mk-grid-line'}));
+    svg.appendChild(S('text', {x: m.l - 8, y: y(r) + 4, class: 'mk-axis', 'text-anchor': 'end'}, label + r));
+  });
+  const every = Math.ceil(18 / slot);   // narrow screens: every other week's number, or they run together
+  list.forEach((v, i) => {
+    if (i % every === 0) svg.appendChild(S('text', {x: x(i), y: H - 20, class: 'mk-axis', 'text-anchor': 'middle'}, v.w));
+    if (v.gap) svg.appendChild(S('text', {x: x(i), y: H - m.b - 6, class: 'mk-axis', 'text-anchor': 'middle', 'aria-hidden': true}, '–'));
+  });
+  svg.appendChild(S('text', {x: m.l + (W - m.l - m.r) / 2, y: H - 4, class: 'mk-axis', 'text-anchor': 'middle'}, 'Week'));
+  // The line joins weeks in a row only.
+  let d = '';
+  list.forEach((v, i) => { if (v.rank) d += `${i && list[i - 1].rank ? 'L' : 'M'}${x(i).toFixed(1)},${y(v.rank).toFixed(1)}`; });
+  svg.appendChild(S('path', {d, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+  list.forEach((v, i) => {
+    if (v.rank) svg.appendChild(S('circle', {cx: x(i), cy: y(v.rank), r: 4, fill: v.now ? 'var(--card)' : 'var(--accent)', stroke: v.now ? 'var(--accent)' : 'var(--card)', 'stroke-width': 2}));
+  });
+  const top = pts.reduce((a, b) => (b.rank < a.rank ? b : a)), ti = list.indexOf(top);
+  svg.appendChild(S('text', {x: Math.min(W - m.r - 16, Math.max(m.l + 16, x(ti))), y: y(top.rank) - 9, class: 'pr-best', 'text-anchor': 'middle'}, label + top.rank));
+  const cross = S('line', {y1: m.t, y2: H - m.b, class: 'mk-cross', visibility: 'hidden'});
+  const dot = S('circle', {r: 5.5, fill: 'var(--accent)', stroke: 'var(--card)', 'stroke-width': 2, visibility: 'hidden'});
+  svg.append(cross, dot);
+  const hit = S('rect', {x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: 'transparent'});
+  hit.style.touchAction = 'pan-y';
+  svg.appendChild(hit);
+  const tip = el('div', 'mk-tip pr-tip'); tip.hidden = true;
+  let at = -1;
+  const pick = i => {
+    at = Math.max(0, Math.min(list.length - 1, i));
+    const v = list[at], cx = x(at);
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('visibility', v.rank ? 'visible' : 'hidden');
+    if (v.rank) { dot.setAttribute('cx', cx); dot.setAttribute('cy', y(v.rank)); }
+    tip.replaceChildren(el('div', 'desc', `Week ${v.w}${v.now ? ' · so far' : ''}`), el('b', '', v.rank ? label + v.rank : v.gap));
+    if (v.rank) tip.appendChild(el('div', 'desc', `${v.tied ? 'Tied · ' : ''}${fmt(v.pts)} pts · ${v.of} played`));
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = (cx + 12 + tw > W ? Math.max(0, cx - 12 - tw) : cx + 12) + 'px';
+    tip.style.top = Math.max(0, Math.min((v.rank ? y(v.rank) : H / 2) - 30, H - 80)) + 'px';
+  };
+  const clear = () => { at = -1; tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  const move = ev => pick(Math.floor((ev.clientX - svg.getBoundingClientRect().left - m.l) / slot));
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') clear(); });   // a tap keeps its answer on screen
+  svg.addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault();
+    pick(at < 0 ? list.length - 1 : at + (ev.key === 'ArrowRight' ? 1 : -1));
+  });
+  svg.addEventListener('blur', clear);
+  box.replaceChildren(svg, tip);
+}
+
 function renderPlayerBody(sid, p) {
   if (NBA) { renderPlayerBodyNba(sid, p); paintPlayerLive(); return; }
   const body = document.getElementById('pl-body');
@@ -1852,6 +2066,7 @@ function renderPlayerBody(sid, p) {
   body.appendChild(bar);
 
   if (playerSeason === String(D.season)) {
+    body.appendChild(renderRankCard(sid, p));
     body.appendChild(seasonLog(p, p.log, LAST_DONE, true, F, sid));
     body.appendChild(el('p', 'foot', `${D.season} regular season through Week ${LAST_DONE}, from Sleeper box scores. Snap % is the share of the team's offensive snaps.`));
   } else {
@@ -2343,6 +2558,7 @@ function parseSleeper(bundle) {
           kickoffs: bundle.kickoffs, rosterOfUser: Object.fromEntries((rosters || []).map(r => [r.owner_id, r.roster_id]))},
     post: sleeperPost(st, matchups, bundle.bracket),
   };
+  if (!NBA) out.score = league.scoring_settings ? Scoring.sleeperScorer(league.scoring_settings) : null;
   if (NBA) {
     out.scoring = league.scoring_settings || D.scoring;
     out.weekDates = Object.fromEntries(Object.entries(CAL.weeks).map(([w, [a, b]]) => [w, datesBetween(a, b)]));
@@ -2376,7 +2592,7 @@ function parseEspn(raw, myTeam) {
       const team = ESPN_TEAMS[info.proTeamId] || '';
       const sid = pos === 'DEF' ? (P[team] ? team : null) : (ids[String(e.playerId)] || keys[normName(info.fullName || '') + '|' + pos] || null);
       const inj = ESPN_INJ[info.injuryStatus] || (sid && P[sid] ? P[sid].i : null);
-      const pl = {sid, name: sid && P[sid] ? P[sid].n : (info.fullName || `Player #${e.playerId}`), pos, team, inj,
+      const pl = {sid, eid: String(e.playerId), name: sid && P[sid] ? P[sid].n : (info.fullName || `Player #${e.playerId}`), pos, team, inj,
                   live: espnActual(info, new Set([D.week]))};
       players.push(pl);
       const slot = ESPN_SLOTS[e.lineupSlotId];
@@ -2392,6 +2608,7 @@ function parseEspn(raw, myTeam) {
     return {id: t.id, name: t.name || `${t.location || ''} ${t.nickname || ''}`.trim() || t.abbrev || `Team ${t.id}`, owner, players, current: aligned};
   });
 
+  const scoringItems = (settings.scoringSettings || {}).scoringItems || [];
   const sched = settings.scheduleSettings || {};
   const periods = sched.matchupPeriods || {};
   const weekOf = mp => ((periods[String(mp)] || [])[0]) || mp;
@@ -2403,6 +2620,7 @@ function parseEspn(raw, myTeam) {
   return {
     platform: 'ESPN', name: settings.name || `ESPN league ${raw.id}`, slots, teams, schedule, regWeeks,
     playoffTeams: sched.playoffTeamCount || 4, myTeam,
+    score: scoringItems.length ? Scoring.espnScorer(scoringItems) : null,
     post: espnPost(raw, sched, regPeriods, mp => periods[String(mp)] || [weekOf(regPeriods) + mp - regPeriods]),
   };
 }
@@ -2473,7 +2691,7 @@ async function refreshSleeperLeagues() {
   const s = store.get();
   if (!s.sleeper || !s.sleeper.user_id) { sleeperLeagues = []; return; }
   sleeperLeagues = await getJSON(`${SLEEPER}/user/${s.sleeper.user_id}/leagues/${NBA ? 'nba' : 'nfl'}/${D.season}`)
-    .then(ls => ls.map(l => ({league_id: l.league_id, name: l.name})))
+    .then(ls => ls.map(l => ({league_id: l.league_id, name: l.name, scoring: l.scoring_settings})))
     .catch(() => []);
 }
 
@@ -2964,6 +3182,7 @@ async function renderLeague() {
   const connect = document.getElementById('connect');
   const body = document.getElementById('leagueBody');
   const sel = document.getElementById('leagueSel');
+  const hold = holdFeed();
   body.replaceChildren();
 
   bar.hidden = !list.length;
@@ -3048,6 +3267,7 @@ async function renderLeague() {
   if (L.slots.some(s => !SLOT_ELIG[s])) notes.push('IDP and other unsupported slots are left out.');
   notes.push(`Injury statuses are as of ${active.key.startsWith('espn:') ? 'ESPN right now' : 'the last update'}; players listed Out, Doubtful or on IR are never suggested to start.`);
   body.appendChild(el('p', 'foot', notes.join(' ')));
+  if (hold) { releaseFeed(hold); requestAnimationFrame(() => releaseFeed(hold)); }   // again once the win chance graph is drawn
 }
 
 // ---------------------------------------------------------------- season story: Wrapped and League awards
@@ -3686,6 +3906,7 @@ function renderOverview(ctx, box) {
     return tr;
   })));
   box.appendChild(ps);
+  box.appendChild(renderBench(ctx, byPower));
 
   const pf = section('Projected finishing records', A.remaining.length
     ? `Simulates the ${A.remaining.length} remaining regular-season matchups 5,000 times from each team's best projected lineup each week${NBA ? ' (each day\'s best lineup among players with games)' : ', including bye weeks'}. The top ${A.nPlayoff} make the playoffs (wins, then points for).`
@@ -3703,6 +3924,43 @@ function renderOverview(ctx, box) {
     return tr;
   })));
   box.appendChild(pf);
+}
+
+/** Bench rankings: the lineup each team could field from the players its best lineup leaves out. */
+function renderBench({L, me}, teams) {
+  const n = L.teams.length, S = sampleOf(L);
+  const s = section('Bench rankings', `How strong each team is behind its starters: the projected points per week of the best lineup its bench could field ${HORIZON} (${SCORING_NOTE}), by the players' own positions. The bench is whoever isn't in the team's best lineup ${NBA ? 'that day' : 'that week'}, so ${NBA ? 'days off' : 'bye weeks'} and injuries count. Green is the top third of the league, red the bottom third.`);
+  const best = (players, p) => bestLineup(L, {players}, p, S.now(p));
+  const benches = Object.fromEntries(L.teams.map(t => [t.id, Scoring.benchStrength(t.players, S.periods, S.weeks, best, pl => pl.pos)]));
+  const positions = leaguePositions(L).filter(pos => L.teams.some(t => benches[t.id].byPos[pos] > 0));
+  if (!positions.length) {
+    s.appendChild(el('p', 'empty', L.teams.some(t => t.players.length) ? 'No team has a bench player with projected points right now.' : 'Bench rankings show up once teams have players.'));
+    return s;
+  }
+  const ranks = Scoring.benchRanks(benches, positions);
+  const rankCell = (rank, pts) => {
+    const c = td('', rank ? rankClass(rank, n) : 'muted');
+    if (!rank) { c.textContent = '–'; c.title = 'Nobody on the bench here'; return c; }
+    c.append(el('b', '', ordinal(rank)), el('div', 'desc', fmt(pts)));
+    return c;
+  };
+  const order = teams.slice().sort((x, y) => benches[y.id].total - benches[x.id].total);
+  s.appendChild(table([['#', 'rank'], ['Team', 'l'], 'Bench', ...positions.map(posLabel), ['Best bench players', 'l']], order.map(t => {
+    const b = benches[t.id], tr = el('tr');
+    tr.appendChild(td(ranks[t.id].total || '–', 'rank'));
+    tr.appendChild(teamNameCell(t, me));
+    tr.appendChild(td(fmt(b.total), 'avg'));
+    positions.forEach(pos => tr.appendChild(rankCell(ranks[t.id][pos], b.byPos[pos])));
+    const who = td('', 'l bk-who');
+    b.players.slice(0, 3).forEach(({pl, pts}, i) => {
+      if (i) who.appendChild(document.createTextNode(', '));
+      who.append(playerButton(pl.sid, pl.name), el('span', 'muted', ` ${fmt(pts)}`));
+    });
+    if (!b.players.length) who.textContent = t.players.length ? 'No usable bench players' : 'No players yet';
+    tr.appendChild(who);
+    return tr;
+  })));
+  return s;
 }
 
 /** Basketball: lineups are set daily, so show the rest of this week day by day. */
@@ -5624,6 +5882,7 @@ function renderMatchupTab(ctx, box) {
     s.appendChild(heading('Bench', NBA ? 'Not starting this week' : 'Doesn\'t count toward the score'));
     s.appendChild(matchupRows(ctx, sides, w, true));
   }
+  if (w === cur) { s.appendChild(renderFeed(ctx, sides.map(x => x[0]))); setTimeout(refreshFeed, 0); }
   if (slate.events.some(e => e.state === 'in')) s.appendChild(el('p', 'note', 'Highlighted players are in a game right now.'));
   s.appendChild(el('p', 'note', o.started && weekUnderway() ? 'Lineups are what each manager has set. The smaller number is each player\'s projected final: his points plus the projection for what\'s left of his game.'
     : o.started ? 'Lineups are what each manager has set right now.'
@@ -6596,7 +6855,7 @@ async function refreshPlays() {
                     team: abbrOf(((dr.team || {}).abbreviation) || ''), period: (p.period || {}).number, clock: (p.clock || {}).displayValue,
                     away: p.awayScore, home: p.homeScore, at: p.wallclock || ''});
       }));
-      slate.plays[ev.id] = {final: ev.state === 'post', list: plays};
+      slate.plays[ev.id] = {final: ev.state === 'post', list: plays, athletes: boxAthletes(s)};
     } catch (e) { /* skip this game this time */ }
   }));
 }
@@ -6617,7 +6876,7 @@ async function refreshSlate() {
     if (LG) { LG._fp = new Map(); LG._rv = new Map(); }   // projections depend on how much of each game is left
   } finally { slate.loading = false; }
   if (view === 'slate') renderSlate();
-  if (view === 'league') liveLeagueRefresh();
+  if (view === 'league') { liveLeagueRefresh(); refreshFeed(); }
 }
 
 // Every 10 seconds while games are live, every 5 minutes otherwise; only while the tab is visible.
@@ -7474,6 +7733,7 @@ async function refreshWeekStats(force) {
         ['pts', 'reb', 'ast', 'stl', 'blk', 'tpm'].forEach(k => { r.tot[k] = (r.tot[k] || 0) + (line[FI[k]] || 0); });
       } else {
         r.pts += st.pts_ppr || 0;
+        r.raw = st;   // every stat, for scoring with a league's settings
         r.text = footballStatText(st, r.pos);
         // Same shape as a game-log row: [week, opponent, PPR, snap %, ...box score]
         const snap = st.off_snp && st.tm_off_snp ? Math.round(100 * st.off_snp / st.tm_off_snp) : null;
@@ -7543,8 +7803,231 @@ setInterval(async () => {
 // While the Matchup tab is open, re-read the league every 15 seconds during games (about once a minute otherwise)
 // so scores and lineup changes show up.
 setInterval(() => {
-  if (!document.hidden && view === 'league' && leagueSub === 'matchup') liveLeagueRefresh();
+  if (!document.hidden && view === 'league' && leagueSub === 'matchup') { liveLeagueRefresh(); refreshFeed(); }
 }, 15000);
+
+// ---------------------------------------------------------------- live scoring: every play that scored for a matchup's starters
+//
+// ESPN's play-by-play names every player in a play and what he did, so each play can be scored with the league's own
+// settings (Scoring.gameFeed). Only games with one of the two teams' starters are read: one request per game, every
+// 15 seconds while it's on and once after it ends. Football reads ESPN's core feed (exact player ids); basketball its
+// game summary. Lineups come from the league, so a player who leaves a lineup leaves the list too.
+
+const feed = {el: null, key: null, games: {}, rows: new Map(), shown: 25, busy: false, teams: null, painted: false};
+const FEED_PAGE = 25;
+
+/** {athlete id: {n, t}} for everyone in an ESPN box score. Few players come with an ESPN id, so names fill the gaps. */
+function boxAthletes(s) {
+  const out = {};
+  ((s.boxscore || {}).players || []).forEach(tm => (tm.statistics || []).forEach(g => (g.athletes || []).forEach(a => {
+    if (a.athlete && a.athlete.id) out[a.athlete.id] = {n: a.athlete.displayName || '', t: abbrOf((tm.team || {}).abbreviation)};
+  })));
+  return out;
+}
+
+/** This week's started games (basketball: today's) with a starter in them: [{ev, starters: [{pl, team}]}]. */
+function feedGames(teams) {
+  const today = etDate(new Date());
+  const starters = teams.flatMap(t => t.current.filter(c => c.pl && c.pl.sid).map(c => ({pl: c.pl, team: (P[c.pl.sid] || {}).t || c.pl.team})));
+  return slate.events.filter(ev => !NBA || ev.state === 'in' || etDate(ev.date) === today)
+    .map(ev => ({ev, starters: starters.filter(x => x.team === ev.home.abbr || x.team === ev.away.abbr)})).filter(g => g.starters.length);
+}
+
+const feedOpen = () => !document.hidden && view === 'league' && leagueSub === 'matchup' && !!feed.el && feed.el.isConnected;
+
+/** Read the plays of games that are on, or that ended since they were last read. Does nothing when there are none. */
+async function refreshFeed() {
+  if (feed.busy || !feedOpen() || !leagueCtx) return;
+  const all = feedGames(feed.teams);
+  // A kickoff that's just passed: check the scoreboard now rather than at its next five-minute look.
+  if (!anyLive() && all.some(g => g.ev.state === 'pre' && !g.ev.tbd && Date.parse(g.ev.date) < Date.now()) && slate.fetched && Date.now() - slate.fetched > 55000) refreshSlate();
+  const due = all.filter(({ev}) => {
+    const g = feed.games[ev.id] || {};
+    if (ev.state === 'in') return !g.at || Date.now() - g.at > 13000;
+    return ev.state === 'post' && !g.final && (!g.failed || Date.now() - g.at > 55000);
+  });
+  if (!due.length) return;
+  feed.busy = true;
+  try {
+    await Promise.all(due.map(async ({ev}) => {
+      const g = feed.games[ev.id] || (feed.games[ev.id] = {plays: null});
+      const final = ev.state === 'post';
+      try {
+        if (NBA) {
+          const s = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${SLATE_PATH}/summary?event=${ev.id}`, {live: true});
+          g.athletes = boxAthletes(s);
+          g.plays = s.plays || [];
+        } else {
+          const d = await getJSON(`https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/${ev.id}/competitions/${ev.id}/plays?limit=1000`, {live: true});
+          g.plays = d.items || [];
+        }
+        g.final = final; g.failed = false;
+      } catch (e) { g.failed = true; }   // what was read before stays; tried again next time
+      g.at = Date.now();
+    }));
+  } finally { feed.busy = false; }
+  if (!feedOpen()) return;
+  const hold = holdFeed();
+  paintFeed();
+  releaseFeed(hold);
+}
+
+/** Every scoring play for the two teams' starters, newest first. */
+function feedEntries(ctx, teams) {
+  const {L} = ctx;
+  const score = NBA ? line => nbaPoints(FIELDS.map(f => line[f] || 0), L.scoring) : L.score || Scoring.sleeperScorer(Scoring.PPR);
+  const idOf = Object.fromEntries(Object.entries(PD.espn_ids || {}).map(([eid, sid]) => [sid, eid]));
+  const entries = feedGames(teams).flatMap(({ev, starters}) => {
+    const g = feed.games[ev.id];
+    if (!g || !g.plays || ev.state === 'pre') return [];
+    const athletes = g.athletes || (slate.plays[ev.id] || {}).athletes || {};
+    const players = {};
+    starters.forEach(({pl, team}) => {
+      const info = {sid: pl.sid, pos: pl.pos};
+      if (pl.pos === 'DEF') { players['DEF|' + (ev.home.abbr === team ? ev.home.id : ev.away.id)] = info; return; }
+      const name = normName(pl.name);
+      const eid = pl.eid || idOf[pl.sid] || (Object.entries(athletes).find(([, a]) => a.t === team && normName(a.n) === name) || [])[0];
+      if (eid) players[eid] = info;
+    });
+    return Scoring.gameFeed(g.plays, {id: ev.id, sides: {home: String(ev.home.id), away: String(ev.away.id)}}, players, score, NBA).entries
+      .map(e => Object.assign(e, {ev, athletes}));
+  });
+  return Scoring.matchupFeed(entries, Scoring.starterSides(teams));
+}
+
+/** The Live scoring section. Its element and rows are kept between redraws, so nothing jumps, flickers or repeats. */
+function renderFeed(ctx, teams) {
+  const key = `${ctx.active.key}|${teams.map(t => t.id).join('|')}`;
+  if (!feed.el) feed.el = el('div', 'lf');
+  if (feed.key !== key) { feed.key = key; feed.rows.clear(); feed.shown = FEED_PAGE; feed.painted = false; feed.el.replaceChildren(); }
+  feed.teams = teams;
+  paintFeed(ctx);
+  return feed.el;
+}
+
+const shortAthlete = n => shortName({name: n, pos: ''});
+
+function feedRow(e, team, mine) {
+  const p = P[e.sid], ev = e.ev;
+  const row = el('div', 'lf-row' + (mine ? ' mine' : ''));
+  row.appendChild(face(e.sid, p.n, p.p, p.t));
+  const main = el('div', 'lf-main');
+  const name = el('div', 'lf-name');
+  name.appendChild(playerButton(e.sid, p.n));
+  if (p.p !== 'DEF') name.appendChild(el('small', '', `${p.t} ${posLabel(p.p)}`));
+  name.appendChild(el('span', 'badge' + (mine ? ' mine' : ''), team.name));
+  main.appendChild(name);
+  main.appendChild(el('div', 'lf-what', e.parts.map(([text, other], i) => {
+    const a = other && e.athletes[other];
+    const t = other ? (a ? `${text} ${shortAthlete(a.n)}` : text.replace(/ (to|from)$/, '')) : text;
+    return i ? t[0].toLowerCase() + t.slice(1) : t;
+  }).join(', ')));
+  const day = NBA ? '' : `${new Date(ev.date).toLocaleDateString([], {weekday: 'short'})} · `;
+  const period = e.period > 4 ? (e.period > 5 && NBA ? `OT${e.period - 4}` : 'OT') : `Q${e.period}`;
+  main.appendChild(el('div', '', `${day}${period} ${e.clock} · ${ev.away.abbr} @ ${ev.home.abbr}`));
+  row.appendChild(main);
+  const pts = el('div', 'lf-pts');
+  pts.appendChild(el('b', e.pts > 0 ? 'good' : 'bad', signed(e.pts, Number.isInteger(round1(e.pts * 10)) ? 1 : 2)));
+  const sum = el('span', '', `${fmt(e.total)} total`); sum.title = `${p.n}'s points in this game after this play`;
+  pts.appendChild(sum);
+  row.appendChild(pts);
+  return row;
+}
+const round1 = n => Math.round(n * 1e6) / 1e6;
+
+function paintFeed(ctx = leagueCtx) {
+  const box = feed.el, teams = feed.teams;
+  const games = feedGames(teams);
+  const started = games.filter(g => g.ev.state !== 'pre');
+  const live = games.filter(g => g.ev.state === 'in');
+  const entries = D.demo ? [] : feedEntries(ctx, teams);
+
+  const head = el('div', 'mx-title');
+  head.append(el('h3', '', 'Live scoring'), el('span', 'desc', 'Starters only, newest first'));
+  const parts = [head];
+  if (live.length) {
+    const p = el('p', 'desc');
+    p.append(el('span', 'sl-live-dot', ''), document.createTextNode(`${live.length} game${live.length === 1 ? '' : 's'} on now with starters in this matchup. Updates every 15 seconds.`));
+    parts.push(p);
+  }
+
+  let empty = null;
+  const waiting = started.some(g => !(feed.games[g.ev.id] || {}).plays && !(feed.games[g.ev.id] || {}).failed);
+  const failed = started.filter(g => (feed.games[g.ev.id] || {}).failed);
+  if (!entries.length) {
+    const next = games.filter(g => g.ev.state === 'pre').sort((a, b) => a.ev.date.localeCompare(b.ev.date))[0];
+    empty = D.demo ? 'The demo league\'s players are made up, so there are no real plays to show.'
+      : !teams.some(t => t.current.some(c => c.pl)) ? 'Neither team has set any starters yet.'
+      : !slate.fetched ? 'Loading games…'
+      : !slate.events.length ? (slate.error || 'No games this week.')
+      : waiting ? 'Loading plays…'
+      : failed.length ? null
+      : live.length ? 'No starter has scored yet.'
+      : next ? `Nothing yet. The first of these starters to play: ${next.ev.away.abbr} @ ${next.ev.home.abbr}, ${new Date(next.ev.date).toLocaleDateString([], {weekday: 'short'})} ${next.ev.tbd ? '' : timeLabel(next.ev.date)}`.trim() + '.'
+      : started.length ? 'No starter has scored.'
+      : NBA ? 'No starter in this matchup plays today.' : 'No starter in this matchup has a game this week.';
+  }
+  if (failed.length) parts.push(el('p', 'err', `Couldn't load plays for ${failed.map(g => `${g.ev.away.abbr} @ ${g.ev.home.abbr}`).join(', ')}. Trying again shortly.`));
+  if (empty) parts.push(el('p', 'empty', empty));
+
+  // Rows are reused by play and player: a corrected play replaces its row, one taken back disappears.
+  const keep = new Set();
+  const nodes = entries.map(e => {
+    const team = teams[e.side], mine = e.side === 0;
+    const sig = JSON.stringify([e.pts, fmt(e.total), e.parts, e.clock, team.name, isDark(), Object.keys(e.athletes).length > 0]);
+    let r = feed.rows.get(e.key);
+    const isNew = !r;
+    if (!r || r.sig !== sig) {
+      const node = feedRow(e, team, mine);
+      if (isNew && feed.painted) node.classList.add('gv-in');
+      r = {sig, node, isNew};
+      feed.rows.set(e.key, r);
+    } else r.isNew = false;
+    keep.add(e.key);
+    return r;
+  });
+  [...feed.rows.keys()].forEach(k => { if (!keep.has(k)) feed.rows.delete(k); });
+  // Reading further down: the rows on screen stay, however many arrive on top.
+  if (feed.painted && box.isConnected && box.getBoundingClientRect().top < 0) feed.shown += nodes.filter(r => r.isNew).length;
+
+  if (nodes.length) {
+    const list = box.querySelector('.lf-list') || el('div', 'lf-list');
+    list.setAttribute('role', 'log'); list.setAttribute('aria-label', 'Live scoring, newest first'); list.tabIndex = -1;
+    const want = nodes.slice(0, feed.shown).map(r => r.node);
+    const on = new Set(want);
+    [...list.children].forEach(n => { if (!on.has(n)) n.remove(); });
+    want.forEach((n, i) => { if (list.children[i] !== n) list.insertBefore(n, list.children[i] || null); });
+    parts.push(list);
+    if (nodes.length > feed.shown) {
+      const more = el('button', 'btn ghost lf-more', `Show more (${nodes.length - feed.shown} earlier)`); more.type = 'button';
+      more.addEventListener('click', () => { feed.shown += FEED_PAGE; paintFeed(); });
+      parts.push(more);
+    }
+    feed.painted = true;
+    parts.push(el('p', 'note', `From ESPN's play-by-play, scored with ${NBA || ctx.L.score ? 'this league\'s settings' : 'full PPR (this league\'s settings couldn\'t be read)'}. The scores above are official: they include later stat corrections${NBA ? ', and this list covers today\'s games' : ', and the points a D/ST starts with for a shutout, which no play earns'}.`));
+  }
+  // Leave the list where it is in the page: taking it out and back in would restart its images and lose the focus.
+  const list = parts.find(n => n.classList.contains('lf-list'));
+  [...box.children].forEach(n => { if (n !== list) n.remove(); });
+  parts.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
+}
+
+/** Where the live list is on screen, taken before a redraw: the first row in view, or the section itself. */
+function holdFeed() {
+  const box = feed.el;
+  if (!box || !box.isConnected) return null;
+  const r = box.getBoundingClientRect();
+  if (r.top >= window.innerHeight || r.bottom <= 0) return null;
+  const node = r.top >= 0 ? box : [...box.querySelectorAll('.lf-row')].find(n => n.getBoundingClientRect().bottom > 0) || box;
+  return {node, top: node.getBoundingClientRect().top, focus: box.contains(document.activeElement) ? document.activeElement : null};
+}
+/** Put it back in the same spot after the redraw. */
+function releaseFeed(hold) {
+  if (!hold || !hold.node.isConnected) return;
+  const d = hold.node.getBoundingClientRect().top - hold.top;
+  if (Math.abs(d) > 0.5) window.scrollBy(0, d);
+  if (hold.focus && hold.focus.isConnected && document.activeElement !== hold.focus) hold.focus.focus({preventScroll: true});
+}
 
 const leagueLive = {at: null, busy: false, players: {}, unsupported: false};
 
