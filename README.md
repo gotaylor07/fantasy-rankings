@@ -175,6 +175,8 @@ Both pages can be installed to a phone's home screen or a computer's dock, and o
 - **Android (Chrome):** menu → **Install app** (or **Add to Home screen**).
 - **Computer (Chrome or Edge):** the install icon at the right of the address bar, or menu → **Install**.
 
+- **Mac app:** run `./mac/install.sh` (needs Xcode or its command line tools). It builds `mac/main.swift` into **Fantasy Rankings** in `~/Applications` and adds it to the Dock. The app shows the live site in its own window: ⌘1 football, ⌘2 basketball (also on the Dock icon's right-click menu), ⌘R reload, ⌘+ / ⌘− zoom. Coming back to it after six hours reloads the page. Links to other sites open in your browser. It keeps its own settings and leagues, so connect your leagues once inside it. Site updates show up by themselves; rerun the script only after changing `mac/` or the icon.
+
 The installed app always loads the latest update when online. Offline, it opens the last copy it loaded (live scores, leagues and player photos need a connection). Each build writes `<page>.webmanifest` and copies the service worker (`sw.js`) and icons from `rankings/static/` into `site/`. To change the icon, edit and run `rankings/static/make_icons.py`. Installing only works from the hosted site, not from a page opened straight from disk.
 
 ## Settings
