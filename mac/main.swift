@@ -1,12 +1,36 @@
 // Fantasy Rankings for Mac: the live site in its own window. Build and install with mac/install.sh.
 import Cocoa
 import WebKit
+import WidgetKit
 
 let home = URL(string: "https://gotaylor07.github.io/fantasy-rankings/")!
 let basketball = home.appendingPathComponent("basketball.html")
 let staleAfter: TimeInterval = 6 * 3600   // the site rebuilds daily; an app left open picks that up
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+/// Runs in the page: reports the league on screen (template.html's leagueCtx) and its matchup whenever they change.
+let reportLeague = """
+(() => {
+  let sent = '';
+  setInterval(() => {
+    try {
+      if (typeof leagueCtx === 'undefined' || !leagueCtx || leagueCtx.active.key === 'demo') return;
+      const {L, A, me, active} = leagueCtx;
+      const week = curWeek(L), m = weekMatchup(L, me.id, week);
+      const mine = m && m.a === me.id;
+      const them = m && L.teams.find(t => t.id === (mine ? m.b : m.a));
+      let note = null;
+      if (!them) { try { const s = playoffStatus(L, A, me.id); note = s.state === 'bye' ? 'Bye this week' : null; } catch (e) {} }
+      const msg = JSON.stringify({
+        key: active.key, sport: NBA ? 'basketball' : 'football', season: Number(NBA && !active.key.startsWith('sleeper:') ? D.espn_season : D.season),
+        league: L.name || '', week, teamId: me.id, me: me.name, them: them ? them.name : null, themId: them ? them.id : null,
+        myPts: m ? (mine ? m.ap : m.bp) : 0, theirPts: m ? (mine ? m.bp : m.ap) : 0, note});
+      if (msg !== sent) { sent = msg; webkit.messageHandlers.league.postMessage(msg); }
+    } catch (e) { /* the page changed: the widget keeps the last league */ }
+  }, 2000);
+})();
+"""
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     var wanted = home
@@ -16,7 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
         // The default data store is kept on disk, so connected leagues and settings are remembered.
-        web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        config.userContentController.addUserScript(WKUserScript(source: reportLeague, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.add(self, name: "league")
+        web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -34,7 +61,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.setFrameAutosaveName("main")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        open(home)
+        open(wanted)
+    }
+
+    // The league on screen changed, or its score did: tell the widget.
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isOurs(url),
+              let text = message.body as? String,
+              let league = try? JSONDecoder().decode(LastLeague.self, from: Data(text.utf8)), league != LastLeague.load() else { return }
+        league.save()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // A click on the widget: fantasyrankings://matchup/<sport> opens that league's Matchup tab.
+    func application(_ app: NSApplication, open urls: [URL]) {
+        guard let url = urls.first, url.host == "matchup" else { return }
+        let page = url.lastPathComponent == "basketball" ? basketball : home
+        let target = URL(string: page.absoluteString + "#league&sub=matchup")!
+        if web == nil { wanted = target; return }   // still launching
+        window.makeKeyAndOrderFront(nil)
+        // Already on that sport's page: switch tabs in place (a change after # alone wouldn't load anything).
+        let here = web.url?.lastPathComponent == "basketball.html"
+        if let url = web.url, isOurs(url), here == (page == basketball), !web.isLoading {
+            web.evaluateJavaScript("leagueSub = 'matchup'; setHash({sub: 'matchup'}); show('league'); 1") { _, error in
+                if error != nil { self.open(target) }
+            }
+        } else { open(target) }
     }
 
     // Closing the window keeps the app in the Dock; clicking the icon brings the window back.

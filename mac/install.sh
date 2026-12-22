@@ -1,16 +1,28 @@
 #!/bin/bash
-# Build Fantasy Rankings.app, put it in ~/Applications and add it to the Dock. Safe to rerun.
-# Needs Xcode or its command line tools (xcode-select --install).
+# Build Fantasy Rankings.app with its Matchup widget, put it in ~/Applications and add it to the Dock. Safe to rerun.
+# Needs Xcode, signed in to an Apple account (Settings > Accounts; a free one works): macOS only runs signed widgets.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 app="$HOME/Applications/Fantasy Rankings.app"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 new="$tmp/Fantasy Rankings.app"
-mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources" "$HOME/Applications"
+mkdir -p "$HOME/Applications"
 
-xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" "$here/main.swift" \
-  -o "$new/Contents/MacOS/FantasyRankings"
+identity="$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')"
+if [ -z "$identity" ]; then
+  echo "No Apple Development certificate. In Xcode: Settings > Accounts > your account > Manage Certificates > + > Apple Development." >&2
+  exit 1
+fi
+# The app and widget share a small store named after the certificate's team.
+team="$(security find-certificate -a -c "Apple Development" -Z -p | awk -v id="$identity" '/^SHA-1/ {on = ($3 == id)} on && !/^SHA/' \
+  | openssl x509 -noout -subject -nameopt multiline | awk '/organizationalUnitName/ {print $3}')"
+group="$team.fantasy-rankings"
+
+xcodebuild -quiet -project "$here/FantasyRankings.xcodeproj" -target FantasyRankings -configuration Release \
+  SYMROOT="$tmp/build" OBJROOT="$tmp/obj" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO FR_APP_GROUP="$group"
+mv "$tmp/build/Release/FantasyRankings.app" "$new"
+mkdir -p "$new/Contents/Resources"
 
 # Icon: the site's own, inset to the margin Mac icons use.
 set="$tmp/AppIcon.iconset"
@@ -23,26 +35,18 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$set" -o "$new/Contents/Resources/AppIcon.icns"
 
-cat > "$new/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Fantasy Rankings</string>
-  <key>CFBundleIdentifier</key><string>io.github.gotaylor07.fantasy-rankings</string>
-  <key>CFBundleExecutable</key><string>FantasyRankings</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.sports</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-codesign --force --sign - "$new"
+# Sign inside out. Widgets must be sandboxed; this one may only use the network and the shared store.
+entitle() {
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>%s</string></array>%s</dict></plist>' "$group" "$1"
+}
+entitle "" > "$tmp/app.entitlements"
+entitle "<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.network.client</key><true/>" > "$tmp/widget.entitlements"
+codesign --force --options runtime --timestamp=none --sign "$identity" --entitlements "$tmp/widget.entitlements" "$new/Contents/PlugIns/MatchupWidget.appex"
+codesign --force --options runtime --timestamp=none --sign "$identity" --entitlements "$tmp/app.entitlements" "$new"
 
 rm -rf "$app"
 mv "$new" "$app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installed $app"
 
 # Add to the Dock once.
